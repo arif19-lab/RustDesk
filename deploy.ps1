@@ -38,6 +38,11 @@ while ($retry -lt 5) {
     }
 }
 
+if (Test-Path "$PSScriptRoot\target\debug\librustdesk.dll") {
+    Copy-Item "$PSScriptRoot\target\debug\librustdesk.dll" "$InstallDir\librustdesk.dll" -Force
+    Write-Host "   Synced librustdesk.dll from target\debug" -ForegroundColor DarkGray
+}
+
 $CuaCandidates = @(
     "$env:LOCALAPPDATA\Programs\Cua\cua-driver\bin\cua-driver.exe",
     "$env:USERPROFILE\.cua-driver\packages\current\cua-driver.exe",

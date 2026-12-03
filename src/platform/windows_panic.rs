@@ -12,18 +12,18 @@ use winapi::um::winuser::{
     VK_VOLUME_MUTE, LLKHF_INJECTED,
     WM_LBUTTONDOWN, WM_RBUTTONDOWN, WM_MBUTTONDOWN,
 };
-use winapi::um::winnt::{
-    HANDLE, HHOOK, WPARAM, LPARAM, LRESULT,
-};
+use winapi::shared::minwindef::{LPARAM, LRESULT, WPARAM};
+use winapi::shared::windef::HHOOK;
+use winapi::um::winnt::{HANDLE, PROCESS_SUSPEND_RESUME};
 use winapi::shared::ntdef::NULL;
 use winapi::um::libloaderapi::GetModuleHandleA;
-use winapi::um::processthreadsapi::{OpenProcess, TerminateProcess, PROCESS_SUSPEND_RESUME};
+use winapi::um::processthreadsapi::{
+    CreateProcessA, OpenProcess, PROCESS_INFORMATION, STARTUPINFOA, TerminateProcess,
+};
 use winapi::um::tlhelp32::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
     TH32CS_SNAPPROCESS,
 };
-use winapi::um::winbase::CreateProcessA;
-use winapi::um::winnt::{PROCESS_INFORMATION, STARTUPINFOA};
 use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::Mutex;
 use std::thread;
@@ -64,7 +64,7 @@ unsafe extern "system" fn keyboard_proc(
 
         // State 1: Intruder trap! Block everything and sound alarm
         if PANIC_STATE.load(Ordering::Relaxed) == 1 {
-            if w_param == WM_KEYDOWN || w_param == WM_SYSKEYDOWN {
+            if w_param as u32 == WM_KEYDOWN || w_param as u32 == WM_SYSKEYDOWN {
                 trigger_alarm();
             }
             return 1; // Block key
@@ -79,9 +79,9 @@ unsafe extern "system" fn mouse_proc(
     l_param: LPARAM,
 ) -> LRESULT {
     if n_code >= 0 && PANIC_STATE.load(Ordering::Relaxed) == 1 {
-        if w_param == WM_LBUTTONDOWN
-            || w_param == WM_RBUTTONDOWN
-            || w_param == WM_MBUTTONDOWN
+        if w_param as u32 == WM_LBUTTONDOWN
+            || w_param as u32 == WM_RBUTTONDOWN
+            || w_param as u32 == WM_MBUTTONDOWN
         {
             trigger_alarm();
         }
@@ -251,7 +251,7 @@ unsafe fn restore_state() {
 unsafe fn send_virtual_desktop_key(vk: u16) {
     // Release Alt first
     let mut release = [INPUT {
-        type: INPUT_KEYBOARD,
+        type_: INPUT_KEYBOARD,
         u: unsafe { std::mem::zeroed() },
     }; 1];
     release[0].u.ki_mut().wVk = VK_MENU as u16;
@@ -260,7 +260,7 @@ unsafe fn send_virtual_desktop_key(vk: u16) {
 
     // Press Win + Ctrl + Key
     let mut inputs = [INPUT {
-        type: INPUT_KEYBOARD,
+        type_: INPUT_KEYBOARD,
         u: unsafe { std::mem::zeroed() },
     }; 3];
     inputs[0].u.ki_mut().wVk = VK_LWIN as u16;
