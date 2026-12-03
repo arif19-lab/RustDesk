@@ -165,10 +165,12 @@ class ServerModel with ChangeNotifier {
           updateClientState(res);
         } else {
           if (_clients.isEmpty) {
-            hideCmWindow();
-            if (_zeroClientLengthCounter++ == 12) {
-              // 6 second
-              windowManager.close();
+            if (hideCm) {
+              hideCmWindow();
+              if (_zeroClientLengthCounter++ == 12) {
+                // 6 second
+                windowManager.close();
+              }
             }
           } else {
             _zeroClientLengthCounter = 0;
@@ -336,13 +338,23 @@ class ServerModel with ChangeNotifier {
       await showClientsMayNotBeChangedAlert(parent.target);
     }
     if (_inputOk) {
-      parent.target?.invokeMethod("stop_input");
-      bind.mainSetOption(key: kOptionEnableKeyboard, value: 'N');
+      await bind.mainSetOption(key: kOptionEnableKeyboard, value: 'N');
+      _inputOk = false;
+      notifyListeners();
     } else {
       if (parent.target != null) {
-        /// the result of toggle-on depends on user actions in the settings page.
-        /// handle result, see [ServerModel.changeStatue]
-        showInputWarnAlert(parent.target!);
+        final isOpen =
+            await parent.target!.invokeMethod("is_input_open") == true;
+        await bind.mainSetOption(
+            key: kOptionEnableKeyboard, value: defaultOptionYes);
+        if (isOpen) {
+          _inputOk = true;
+          notifyListeners();
+        } else {
+          /// the result of toggle-on depends on user actions in the settings page.
+          /// handle result, see [ServerModel.changeStatue]
+          showInputWarnAlert(parent.target!);
+        }
       }
     }
   }
@@ -481,12 +493,8 @@ class ServerModel with ChangeNotifier {
         }
         break;
       case "input":
-        if (_inputOk != value) {
-          bind.mainSetOption(
-              key: kOptionEnableKeyboard,
-              value: value ? defaultOptionYes : 'N');
-        }
-        _inputOk = value;
+        _inputOk =
+            value && bind.mainGetOptionSync(key: kOptionEnableKeyboard) != 'N';
         break;
       default:
         return;
@@ -589,12 +597,15 @@ class ServerModel with ChangeNotifier {
       if (!hideCm) windowOnTop(null);
     });
     // Only do the hidden task when on Desktop.
+    // Auto-minimize removed: user controls Connection Manager visibility via System Tray
+    /*
     if (client.authorized && isDesktop) {
       cmHiddenTimer = Timer(const Duration(seconds: 3), () {
         if (!hideCm) windowManager.minimize();
         cmHiddenTimer = null;
       });
     }
+    */
     parent.target?.chatModel
         .updateConnIdOfKey(MessageKey(client.peerId, client.id));
   }

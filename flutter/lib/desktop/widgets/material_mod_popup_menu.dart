@@ -17,7 +17,7 @@ import 'package:flutter_hbb/desktop/widgets/menu_button.dart';
 // enum Menu { itemOne, itemTwo, itemThree, itemFour }
 
 // const Duration _kMenuDuration = Duration(milliseconds: 300);
-const Duration _kMenuDuration = Duration(milliseconds: 0);
+const Duration _kMenuDuration = Duration(milliseconds: 320);
 const double _kMenuCloseIntervalEnd = 2.0 / 3.0;
 const double _kMenuHorizontalPadding = 16.0;
 const double _kMenuDividerHeight = 16.0;
@@ -576,6 +576,24 @@ class _CheckedPopupMenuItemState<T>
   }
 }
 
+class _ShutterClipper extends CustomClipper<Path> {
+  final double cornerRadius;
+  const _ShutterClipper(this.cornerRadius);
+
+  @override
+  Path getClip(Size size) {
+    return Path()
+      ..addRRect(RRect.fromRectAndRadius(
+        Rect.fromLTWH(0, 0, size.width, size.height),
+        Radius.circular(cornerRadius),
+      ));
+  }
+
+  @override
+  bool shouldReclip(_ShutterClipper oldClipper) =>
+      oldClipper.cornerRadius != cornerRadius;
+}
+
 class _PopupMenu<T> extends StatelessWidget {
   const _PopupMenu({
     Key? key,
@@ -643,12 +661,15 @@ class _PopupMenu<T> extends StatelessWidget {
           namesRoute: true,
           explicitChildNodes: true,
           label: semanticLabel,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(
-              vertical: _kMenuVerticalPadding,
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(
+                vertical: _kMenuVerticalPadding,
+              ),
+              controller: ScrollController(),
+              child: ListBody(children: children),
             ),
-            controller: ScrollController(),
-            child: ListBody(children: children),
           ),
         ),
       ),
@@ -657,18 +678,26 @@ class _PopupMenu<T> extends StatelessWidget {
     return AnimatedBuilder(
       animation: route.animation!,
       builder: (BuildContext context, Widget? child) {
-        return FadeTransition(
-          opacity: opacity.animate(route.animation!),
-          child: Material(
-            shape: route.shape ?? popupMenuTheme.shape,
-            color: route.color ?? popupMenuTheme.color,
-            type: MaterialType.card,
-            elevation: route.elevation ?? popupMenuTheme.elevation ?? 8.0,
+        final anim = route.animation!;
+        final opacity = anim.status == AnimationStatus.reverse
+            ? (anim.value > 0.08 ? 1.0 : anim.value / 0.08)
+            : anim.value;
+        return Opacity(
+          opacity: opacity.clamp(0.0, 1.0),
+          child: ClipPath(
+            clipper: const _ShutterClipper(16.0),
             child: Align(
-              alignment: AlignmentDirectional.topEnd,
-              widthFactor: width.evaluate(route.animation!),
-              heightFactor: height.evaluate(route.animation!),
-              child: child,
+              alignment: isMobile ? AlignmentDirectional.topEnd : AlignmentDirectional.topStart,
+              widthFactor: 1.0,
+              heightFactor: anim.value,
+              child: Material(
+                shape: route.shape ?? popupMenuTheme.shape,
+                color: route.color ?? popupMenuTheme.color,
+                type: MaterialType.card,
+                elevation: route.elevation ?? popupMenuTheme.elevation ?? 8.0,
+                clipBehavior: Clip.antiAlias,
+                child: child,
+              ),
             ),
           ),
         );
@@ -919,13 +948,13 @@ class _PopupMenuRoute<T> extends PopupRoute<T> {
   Animation<double> createAnimation() {
     return CurvedAnimation(
       parent: super.createAnimation(),
-      curve: Curves.linear,
-      reverseCurve: const Interval(0.0, _kMenuCloseIntervalEnd),
+      curve: Curves.easeOutQuart,
+      reverseCurve: Curves.easeInCubic,
     );
   }
 
   @override
-  Duration get transitionDuration => _kMenuDuration;
+  Duration get transitionDuration => const Duration(milliseconds: 320);
 
   @override
   bool get barrierDismissible => true;
@@ -1036,12 +1065,15 @@ class PopupMenu<T> extends StatelessWidget {
           namesRoute: true,
           explicitChildNodes: true,
           label: semanticLabel,
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.symmetric(
-              vertical: _kMenuVerticalPadding,
+          child: ScrollConfiguration(
+            behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(
+                vertical: _kMenuVerticalPadding,
+              ),
+              controller: ScrollController(),
+              child: ListBody(children: children),
             ),
-            controller: ScrollController(),
-            child: ListBody(children: children),
           ),
         ),
       ),

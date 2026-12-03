@@ -148,20 +148,38 @@ class _ConnectionPageState extends State<ConnectionPage> {
   /// UI for the remote ID TextField.
   /// Search for a peer and connect to it if the id exists.
   Widget _buildRemoteIDTextField() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final w = SizedBox(
-      height: 84,
+      height: 86,
       child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
-        child: Ink(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 2),
+        child: Container(
           decoration: BoxDecoration(
-            color: Theme.of(context).cardColor,
-            borderRadius: BorderRadius.all(Radius.circular(13)),
+            color: isDark ? const Color(0x381E222A) : const Color(0x0C000000),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: isDark ? const Color(0x22FFFFFF) : const Color(0x14000000),
+              width: 1.0,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
+                blurRadius: 18,
+                offset: const Offset(0, 4),
+              ),
+              if (isDark)
+                const BoxShadow(
+                  color: Color(0x0DFFFFFF),
+                  blurRadius: 1,
+                  offset: Offset(0, -1),
+                ),
+            ],
           ),
           child: Row(
             children: <Widget>[
               Expanded(
                 child: Container(
-                  padding: const EdgeInsets.only(left: 16, right: 16),
+                  padding: const EdgeInsets.only(left: 16, right: 8),
                   child: RawAutocomplete<Peer>(
                     optionsBuilder: (TextEditingValue textEditingValue) {
                       if (textEditingValue.text == '') {
@@ -233,23 +251,19 @@ class _ConnectionPageState extends State<ConnectionPage> {
                         style: const TextStyle(
                           fontFamily: 'WorkSans',
                           fontWeight: FontWeight.bold,
-                          fontSize: 30,
-                          color: MyTheme.idColor,
+                          fontSize: 28,
+                          letterSpacing: 0.8,
+                          color: Color(0xFF00B4D8),
                         ),
                         decoration: InputDecoration(
                           labelText: translate('Remote ID'),
-                          // hintText: 'Enter your remote ID',
                           border: InputBorder.none,
-                          helperStyle: const TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
-                            color: MyTheme.darkGray,
-                          ),
-                          labelStyle: const TextStyle(
+                          floatingLabelBehavior: FloatingLabelBehavior.auto,
+                          labelStyle: TextStyle(
                             fontWeight: FontWeight.w600,
-                            fontSize: 16,
-                            letterSpacing: 0.2,
-                            color: MyTheme.darkGray,
+                            fontSize: 14,
+                            letterSpacing: 0.3,
+                            color: isDark ? const Color(0x99FFFFFF) : const Color(0x99000000),
                           ),
                         ),
                         inputFormatters: [IDTextInputFormatter()],
@@ -326,21 +340,80 @@ class _ConnectionPageState extends State<ConnectionPage> {
               ),
               Obx(() => Offstage(
                     offstage: _idEmpty.value,
-                    child: IconButton(
-                        onPressed: () {
-                          setState(() {
-                            _idController.clear();
-                          });
-                        },
-                        icon: Icon(Icons.clear, color: MyTheme.darkGray)),
+                    child: Container(
+                      width: 32,
+                      height: 32,
+                      margin: const EdgeInsets.only(right: 6),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0x1FFFFFFF)
+                            : const Color(0x0E000000),
+                        borderRadius: BorderRadius.circular(9),
+                        border: Border.all(
+                          color: isDark
+                              ? const Color(0x20FFFFFF)
+                              : const Color(0x12000000),
+                          width: 1.0,
+                        ),
+                      ),
+                      child: Material(
+                        color: Colors.transparent,
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(9),
+                          onTap: () {
+                            setState(() {
+                              _idController.clear();
+                            });
+                          },
+                          child: Center(
+                            child: Icon(
+                              Icons.close_rounded,
+                              size: 16,
+                              color: isDark ? Colors.white70 : Colors.black54,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                   )),
-              SizedBox(
-                width: 60,
-                height: 60,
-                child: IconButton(
-                  icon: const Icon(Icons.arrow_forward,
-                      color: MyTheme.darkGray, size: 45),
-                  onPressed: onConnect,
+              Container(
+                width: 48,
+                height: 48,
+                margin: const EdgeInsets.only(right: 10),
+                decoration: BoxDecoration(
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFFFF9E58), Color(0xFFFF7A29)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: const Color(0x60FFFFFF),
+                    width: 1.0,
+                  ),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x66FF7A29),
+                      blurRadius: 14,
+                      offset: Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  color: Colors.transparent,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    splashColor: Colors.white24,
+                    highlightColor: Colors.white10,
+                    onTap: onConnect,
+                    child: const Center(
+                      child: Icon(
+                        Icons.arrow_forward_rounded,
+                        color: Colors.white,
+                        size: 24,
+                      ),
+                    ),
+                  ),
                 ),
               ),
             ],

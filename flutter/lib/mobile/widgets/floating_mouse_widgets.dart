@@ -87,16 +87,6 @@ class _FloatingMouseWidgetsState extends State<FloatingMouseWidgets> {
             cursorModel: _cursorModel,
             inputModel: _inputModel,
           ),
-        FloatingLeftRightButton(
-          isLeft: true,
-          inputModel: _inputModel,
-          cursorModel: _cursorModel,
-        ),
-        FloatingLeftRightButton(
-          isLeft: false,
-          inputModel: _inputModel,
-          cursorModel: _cursorModel,
-        ),
       ],
     );
   }
@@ -113,52 +103,16 @@ class FloatingWheel extends StatefulWidget {
 }
 
 class _FloatingWheelState extends State<FloatingWheel> {
-  Offset _position = Offset.zero;
-  bool _isInitialized = false;
   Rect? _lastBlockedRect;
 
   bool _isUpDown = false;
   bool _isMidDown = false;
   bool _isDownDown = false;
 
-  Orientation? _previousOrientation;
-
   Timer? _scrollTimer;
 
   InputModel get _inputModel => widget.inputModel;
   CursorModel get _cursorModel => widget.cursorModel;
-
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _resetPosition();
-    });
-  }
-
-  void _resetPosition() {
-    final size = MediaQuery.of(context).size;
-    setState(() {
-      _position = Offset(
-        size.width - _wheelWidth - _kSpaceToHorizontalEdge,
-        (size.height - _wheelHeight) / 2,
-      );
-      _isInitialized = true;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _updateBlockedRect();
-    });
-  }
-
-  void _updateBlockedRect() {
-    if (_lastBlockedRect != null) {
-      _cursorModel.removeBlockedRect(_lastBlockedRect!);
-    }
-    final newRect =
-        Rect.fromLTWH(_position.dx, _position.dy, _wheelWidth, _wheelHeight);
-    _cursorModel.addBlockedRect(newRect);
-    _lastBlockedRect = newRect;
-  }
 
   @override
   void dispose() {
@@ -169,15 +123,13 @@ class _FloatingWheelState extends State<FloatingWheel> {
     super.dispose();
   }
 
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final currentOrientation = MediaQuery.of(context).orientation;
-    if (_previousOrientation != null &&
-        _previousOrientation != currentOrientation) {
-      _resetPosition();
+  void _updateBlockedRect(Rect newRect) {
+    if (_lastBlockedRect == newRect) return;
+    if (_lastBlockedRect != null) {
+      _cursorModel.removeBlockedRect(_lastBlockedRect!);
     }
-    _previousOrientation = currentOrientation;
+    _cursorModel.addBlockedRect(newRect);
+    _lastBlockedRect = newRect;
   }
 
   Widget _buildUpDownButton(
@@ -209,12 +161,45 @@ class _FloatingWheelState extends State<FloatingWheel> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_isInitialized) {
-      return Positioned(child: Offstage());
+    final mediaQuery = MediaQuery.of(context);
+    final size = mediaQuery.size;
+    if (size.width <= 0 || size.height <= 0) {
+      return const Positioned(child: SizedBox.shrink());
     }
+
+    final isPortrait = mediaQuery.orientation == Orientation.portrait;
+    final keyboardHeight = mediaQuery.viewInsets.bottom;
+    final bool isKeyboardVisible = keyboardHeight > 80.0;
+
+    // When soft keyboard is open, hide the scroll wheel to prevent screen clutter and collision with keyboard
+    if (isKeyboardVisible) {
+      if (_lastBlockedRect != null) {
+        _cursorModel.removeBlockedRect(_lastBlockedRect!);
+        _lastBlockedRect = null;
+      }
+      return const Positioned(child: SizedBox.shrink());
+    }
+
+    // Rock-solid fixed positioning relative to screen physical boundaries:
+    // NOTE: Use viewPadding instead of padding so expanding Scaffold bottomNavigationBar
+    // (e.g. navbar panel unrolling) does not push this scroll button upwards!
+    final double targetRight = 18.0;
+    final double systemBottomInset = mediaQuery.viewPadding.bottom;
+    final double targetBottom = isPortrait
+        ? (systemBottomInset + 112.0) // Nudged slightly up for optimal thumb clearance
+        : (size.height - _wheelHeight) / 2; // Centered vertically in landscape
+
+    final double targetLeft = size.width - _wheelWidth - targetRight;
+    final double targetTop = size.height - _wheelHeight - targetBottom;
+
+    final newRect = Rect.fromLTWH(targetLeft, targetTop, _wheelWidth, _wheelHeight);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _updateBlockedRect(newRect);
+    });
+
     return Positioned(
-      left: _position.dx,
-      top: _position.dy,
+      right: targetRight,
+      bottom: targetBottom,
       child: _buildWidget(context),
     );
   }
@@ -399,6 +384,18 @@ class _FloatingLeftRightButtonState extends State<FloatingLeftRightButton> {
   }
 
   @override
+  void reassemble() {
+    super.reassemble();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        final currentOrientation = MediaQuery.of(context).orientation;
+        _previousOrientation = currentOrientation;
+        _resetPosition(currentOrientation);
+      }
+    });
+  }
+
+  @override
   void dispose() {
     _activePress = null;
     if (_remoteButtonDown) {
@@ -439,19 +436,6 @@ class _FloatingLeftRightButtonState extends State<FloatingLeftRightButton> {
     return '$strLeftRight$strOri-mouse-btn-pos';
   }
 
-  static Offset? _loadPositionFromString(String s) {
-    if (s.isEmpty) {
-      return null;
-    }
-    try {
-      final m = jsonDecode(s);
-      return Offset(m['x'], m['y']);
-    } catch (e) {
-      debugPrintStack(label: 'Failed to load position "$s" $e');
-      return null;
-    }
-  }
-
   void _trySavePosition() {
     if (_previousOrientation == null) return;
     if (((_position - _preSavedPos)).distanceSquared < 0.1) return;
@@ -464,17 +448,22 @@ class _FloatingLeftRightButtonState extends State<FloatingLeftRightButton> {
     _preSavedPos = _position;
   }
 
+  double _getBottomClearance(BuildContext context) {
+    final padding = MediaQuery.of(context).padding;
+    final isPortrait = MediaQuery.of(context).orientation == Orientation.portrait;
+    // Bottom dock is 68px tall + 2px padding + safeArea bottom.
+    // Adding 20px buffer gives a clean floating placement above the dock.
+    return 70.0 + padding.bottom + (isPortrait ? 20.0 : 12.0);
+  }
+
   void _restorePosition(Orientation ori) {
-    final ps = bind.getLocalFlutterOption(k: _getPositionKey(ori));
-    final pos = _loadPositionFromString(ps);
-    if (pos == null) {
-      final size = MediaQuery.of(context).size;
-      _position = Offset(_getOffsetX(size.width),
-          size.height - _kSpaceToVerticalEdge - _kLeftRightButtonHeight);
-    } else {
-      _position = pos;
-      _preSavedPos = pos;
-    }
+    final size = MediaQuery.of(context).size;
+    final bottomClearance = _getBottomClearance(context);
+    final defaultY = size.height - bottomClearance - _kLeftRightButtonHeight - 15.0;
+    // Always align both Left and Right buttons side-by-side symmetrically at the exact same Y level
+    _position = Offset(_getOffsetX(size.width), defaultY);
+    _preSavedPos = _position;
+    _trySavePosition();
   }
 
   void _resetPosition(Orientation ori) {
@@ -503,8 +492,9 @@ class _FloatingLeftRightButtonState extends State<FloatingLeftRightButton> {
     Offset newPosition = _position + delta;
     double minX = _kSpaceToHorizontalEdge;
     double minY = _kSpaceToVerticalEdge;
+    final bottomClearance = _getBottomClearance(context);
     double maxX = size.width - _kLeftRightButtonWidth - _kSpaceToHorizontalEdge;
-    double maxY = size.height - _kLeftRightButtonHeight - _kSpaceToVerticalEdge;
+    double maxY = size.height - _kLeftRightButtonHeight - bottomClearance;
     newPosition = Offset(
       newPosition.dx.clamp(minX, maxX),
       newPosition.dy.clamp(minY, maxY),

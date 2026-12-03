@@ -28,6 +28,7 @@ import 'package:flutter_hbb/models/desktop_render_texture.dart';
 import 'package:flutter_hbb/models/terminal_model.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
+import 'package:flutter_hbb/main.dart';
 import 'package:flutter_hbb/utils/http_service.dart' as http;
 import 'package:tuple/tuple.dart';
 import 'package:image/image.dart' as img2;
@@ -428,6 +429,9 @@ class FfiModel with ChangeNotifier {
         parent.target?.chatModel.onVoiceCallIncoming();
       } else if (name == 'update_voice_call_state') {
         parent.target?.serverModel.updateVoiceCallState(evt);
+      } else if (name == 'show_cm') {
+        parent.target?.serverModel.hideCm = false;
+        showCmWindow();
       } else if (name == 'fingerprint') {
         FingerprintState.find(peerId).value = evt['fingerprint'] ?? '';
       } else if (name == "sync_peer_hash_password_to_personal_ab") {
@@ -1850,7 +1854,7 @@ class FfiModel with ChangeNotifier {
 }
 
 class VirtualMouseMode with ChangeNotifier {
-  bool _showVirtualMouse = false;
+  bool _showVirtualMouse = true;
   double _virtualMouseScale = 1.0;
   bool _showVirtualJoystick = false;
 
@@ -1889,8 +1893,8 @@ class VirtualMouseMode with ChangeNotifier {
   }
 
   void loadOptions() {
-    _showVirtualMouse =
-        bind.mainGetLocalOption(key: kOptionShowVirtualMouse) == 'Y';
+    final opt = bind.mainGetLocalOption(key: kOptionShowVirtualMouse);
+    _showVirtualMouse = opt.isEmpty || opt == 'Y';
     _virtualMouseScale = double.tryParse(
             bind.mainGetLocalOption(key: kOptionVirtualMouseScale)) ??
         1.0;
@@ -1997,19 +2001,23 @@ class ImageModel with ChangeNotifier {
   Future<void> update(ui.Image? image,
       {bool Function()? isCurrentSession}) async {
     if (_disposeIfStale(image, isCurrentSession)) return;
-    if (_image == null && image != null) {
+    final bool isFirstImage = _image == null && image != null;
+    if (isFirstImage) {
       if (isDesktop || isWebDesktop) {
         await parent.target?.canvasModel.updateViewStyle();
         await parent.target?.canvasModel.updateScrollStyle();
         await parent.target?.canvasModel.initializeEdgeScrollEdgeThickness();
       }
-      if (parent.target != null) {
+      if (parent.target != null && !isMobile) {
         await initializeCursorAndCanvas(parent.target!);
       }
     }
     if (_disposeIfStale(image, isCurrentSession)) return;
     _image?.dispose();
     _image = image;
+    if (isFirstImage && isMobile) {
+      parent.target?.canvasModel.resetToMinScale();
+    }
     if (image != null) notifyListeners();
   }
 
@@ -2022,20 +2030,22 @@ class ImageModel with ChangeNotifier {
 
   // mobile only
   double get maxScale {
-    if (_image == null) return 1.5;
+    if (_image == null) return 8.0;
     final size = parent.target!.canvasModel.getSize();
     final xscale = size.width / _image!.width;
     final yscale = size.height / _image!.height;
-    return max(1.5, max(xscale, yscale));
+    final fitScale = min(xscale, yscale);
+    return max(8.0, fitScale * 12.0);
   }
 
   // mobile only
   double get minScale {
-    if (_image == null) return 1.5;
+    if (_image == null) return 1.0;
     final size = parent.target!.canvasModel.getSize();
+    if (size.width <= 0 || size.height <= 0) return 1.0;
     final xscale = size.width / _image!.width;
     final yscale = size.height / _image!.height;
-    return min(xscale, yscale) / 1.5;
+    return min(xscale, yscale);
   }
 
   updateUserTextureRender() {
@@ -2277,6 +2287,17 @@ class CanvasModel with ChangeNotifier {
   // `isMobileCanvasChanged` is used to avoid canvas reset when changing the input method
   // after showing the soft keyboard.
   bool isMobileCanvasChanged = false;
+  double _keyboardHeight = 0.0;
+  double get keyboardHeight => _keyboardHeight;
+
+  void setKeyboardHeight(double h) {
+    if ((_keyboardHeight - h).abs() > 1.0) {
+      _keyboardHeight = h;
+      updateSize();
+      _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
+      notifyListeners();
+    }
+  }
 
   final ScrollController _horizontal = ScrollController();
   final ScrollController _vertical = ScrollController();
@@ -2345,10 +2366,11 @@ class CanvasModel with ChangeNotifier {
     if (isMobile) {
       // Account for horizontal safe area insets on both orientations.
       w = w - mediaData.padding.left - mediaData.padding.right;
-      // Vertically, subtract the bottom keyboard inset (viewInsets.bottom) and any
+      // Vertically, subtract the bottom keyboard inset and any
       // bottom overlay (e.g. key-help tools) so the canvas is not covered.
+      final kbBottom = max(_keyboardHeight, mediaData.viewInsets.bottom);
       h = h -
-          mediaData.viewInsets.bottom -
+          kbBottom -
           (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ??
               0);
       // Orientation-specific handling:
@@ -2413,7 +2435,12 @@ class CanvasModel with ChangeNotifier {
       _resetScroll();
     }
     _lastViewStyle = viewStyle;
-    _scale = viewStyle.scale;
+    if (isMobile && (!isMobileCanvasChanged || style == kRemoteViewStyleAdaptive)) {
+      final mins = parent.target?.imageModel.minScale ?? 1.0;
+      _scale = mins;
+    } else {
+      _scale = viewStyle.scale;
+    }
 
     // Apply custom scale percent when in Custom mode
     if (style == kRemoteViewStyleCustom) {
@@ -2449,11 +2476,42 @@ class CanvasModel with ChangeNotifier {
   }
 
   _resetCanvasOffset(int displayWidth, int displayHeight) {
-    _x = (size.width - displayWidth * _scale) / 2;
-    _y = (size.height - displayHeight * _scale) / 2;
+    updateSize();
+    final mins = parent.target?.imageModel.minScale ?? 1.0;
     if (isMobile) {
-      _moveToCenterCursor();
+      if (!isMobileCanvasChanged || _scale < mins) {
+        _scale = mins;
+      }
     }
+    _x = (size.width - displayWidth * _scale) / 2;
+    final topOffset = (isMobile && _keyboardHeight > 0)
+        ? (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ?? 0.0)
+        : 0.0;
+    _y = topOffset + (size.height - displayHeight * _scale) / 2;
+    if (isMobile) {
+      _clampOffsets(displayWidth, displayHeight);
+    }
+  }
+
+  void resetToMinScale() {
+    updateSize();
+    isMobileCanvasChanged = false;
+    final mins = parent.target?.imageModel.minScale ?? 1.0;
+    _scale = mins;
+    final displayW = getDisplayWidth();
+    final displayH = getDisplayHeight();
+    final imgW = parent.target?.imageModel.image?.width ?? -1;
+    final imgH = parent.target?.imageModel.image?.height ?? -1;
+    debugPrint("DEBUG_CANVAS: resetToMinScale: size=$_size, mins=$mins, scale=$_scale, display=(${displayW}x$displayH), img=(${imgW}x$imgH)");
+    _x = (_size.width - displayW * _scale) / 2;
+    final topOffset = (_keyboardHeight > 0)
+        ? (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ?? 0.0)
+        : 0.0;
+    _y = topOffset + (_size.height - displayH * _scale) / 2;
+    if (displayW > 0 && displayH > 0) {
+      _clampOffsets(displayW, displayH);
+    }
+    notifyListeners();
   }
 
   tryUpdateScrollStyle(Duration duration, String? style) async {
@@ -2709,7 +2767,17 @@ class CanvasModel with ChangeNotifier {
   }
 
   panX(double dx) {
+    if (_locked) return;
+    if (_size.width <= 0) updateSize();
+    final displayW = getDisplayWidth();
+    final mins = parent.target?.imageModel.minScale ?? 1.0;
+    if (_scale <= mins + 0.001) {
+      _x = (_size.width - displayW * _scale) / 2;
+      notifyListeners();
+      return;
+    }
     _x += dx;
+    _clampOffsets(displayW, getDisplayHeight());
     if (isMobile) {
       isMobileCanvasChanged = true;
     }
@@ -2726,7 +2794,20 @@ class CanvasModel with ChangeNotifier {
   }
 
   panY(double dy) {
+    if (_locked) return;
+    if (_size.height <= 0) updateSize();
+    final displayH = getDisplayHeight();
+    final mins = parent.target?.imageModel.minScale ?? 1.0;
+    final topOffset = (isMobile && _keyboardHeight > 0)
+        ? (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ?? 0.0)
+        : 0.0;
+    if (_scale <= mins + 0.001) {
+      _y = topOffset + (_size.height - displayH * _scale) / 2;
+      notifyListeners();
+      return;
+    }
     _y += dy;
+    _clampOffsets(getDisplayWidth(), displayH);
     if (isMobile) {
       isMobileCanvasChanged = true;
     }
@@ -2736,27 +2817,86 @@ class CanvasModel with ChangeNotifier {
   // mobile only
   updateScale(double v, Offset focalPoint) {
     if (parent.target?.imageModel.image == null) return;
+    updateSize();
     final s = _scale;
     _scale *= v;
-    final maxs = parent.target?.imageModel.maxScale ?? 1;
-    final mins = parent.target?.imageModel.minScale ?? 1;
+    final maxs = parent.target?.imageModel.maxScale ?? 8.0;
+    final mins = parent.target?.imageModel.minScale ?? 1.0;
     if (_scale > maxs) _scale = maxs;
     if (_scale < mins) _scale = mins;
-    // (focalPoint.dx - _x_1) / s1 + displayOriginX = (focalPoint.dx - _x_2) / s2 + displayOriginX
-    // _x_2 = focalPoint.dx - (focalPoint.dx - _x_1) / s1 * s2
-    _x = focalPoint.dx - (focalPoint.dx - _x) / s * _scale;
-    final adjust = getAdjustY();
-    // (focalPoint.dy - _y_1 - adjust) / s1 + displayOriginY = (focalPoint.dy - _y_2 - adjust) / s2 + displayOriginY
-    // _y_2 = focalPoint.dy - adjust - (focalPoint.dy - _y_1 - adjust) / s1 * s2
-    _y = focalPoint.dy - adjust - (focalPoint.dy - _y - adjust) / s * _scale;
+
+    final displayW = getDisplayWidth();
+    final displayH = getDisplayHeight();
+
+    if (_scale <= mins + 0.001) {
+      // Clamped to minimum scale: lock & fix exactly at center!
+      _scale = mins;
+      _x = (_size.width - displayW * _scale) / 2;
+      final topOffset = (isMobile && _keyboardHeight > 0)
+          ? (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ?? 0.0)
+          : 0.0;
+      _y = topOffset + (_size.height - displayH * _scale) / 2;
+    } else {
+      _x = focalPoint.dx - (focalPoint.dx - _x) / s * _scale;
+      final adjust = getAdjustY();
+      _y = focalPoint.dy - adjust - (focalPoint.dy - _y - adjust) / s * _scale;
+      _clampOffsets(displayW, displayH);
+    }
     if (isMobile) {
       isMobileCanvasChanged = true;
     }
     notifyListeners();
   }
 
+  void _clampOffsets(int displayW, int displayH) {
+    if (_size.width <= 0 || _size.height <= 0) updateSize();
+    if (displayW <= 0 || displayH <= 0 || _size.width <= 0 || _size.height <= 0) return;
+    final imgW = displayW * _scale;
+    final imgH = displayH * _scale;
+    final mins = parent.target?.imageModel.minScale ?? 1.0;
+
+    final topOffset = (isMobile && _keyboardHeight > 0)
+        ? (parent.target?.cursorModel.keyHelpToolsRectToAdjustCanvas?.bottom ?? 0.0)
+        : 0.0;
+
+    if (_scale <= mins + 0.001) {
+      _x = (_size.width - imgW) / 2;
+      _y = topOffset + (_size.height - imgH) / 2;
+      return;
+    }
+
+    // Comfortable over-pan margins when zoomed in so user can drag any corner/edge to center!
+    final marginX = _size.width * 0.40;
+    final marginY = _size.height * 0.40;
+
+    if (imgW > _size.width) {
+      final minX = _size.width - imgW - marginX;
+      final maxX = marginX;
+      _x = _x.clamp(minX, maxX);
+    } else {
+      final minX = (_size.width - imgW) / 2 - marginX;
+      final maxX = (_size.width - imgW) / 2 + marginX;
+      _x = _x.clamp(minX, maxX);
+    }
+
+    if (imgH > _size.height) {
+      final minY = topOffset + _size.height - imgH - marginY;
+      final maxY = topOffset + marginY;
+      _y = _y.clamp(minY, maxY);
+    } else {
+      final minY = topOffset - marginY;
+      final maxY = topOffset + _size.height - imgH + marginY;
+      _y = _y.clamp(minY, maxY);
+    }
+  }
+
   // For reset canvas to the last view style
   reset() {
+    isMobileCanvasChanged = false;
+    if (isMobile) {
+      resetToMinScale();
+      return;
+    }
     _scale = _lastViewStyle.scale;
     _devicePixelRatio = ui.window.devicePixelRatio;
     if (kIgnoreDpi && _lastViewStyle.style == kRemoteViewStyleOriginal) {
@@ -2772,6 +2912,8 @@ class CanvasModel with ChangeNotifier {
     _y = 0;
     _scale = 1.0;
     _locked = false;
+    isMobileCanvasChanged = false;
+    _keyboardHeight = 0.0;
     _lastViewStyle = ViewStyle.defaultViewStyle();
     _timerMobileFocusCanvasCursor?.cancel();
     _timerMobileRestoreCanvasOffset?.cancel();
@@ -2830,32 +2972,7 @@ class CanvasModel with ChangeNotifier {
     });
   }
 
-  // mobile only
-  // Move the canvas to make the cursor visible(center) on the screen.
-  void _moveToCenterCursor() {
-    Rect? imageRect = parent.target?.ffiModel.rect;
-    if (imageRect == null) {
-      // unreachable
-      return;
-    }
-    final maxX = 0.0;
-    final minX = _size.width + (imageRect.left - imageRect.right) * _scale;
-    final maxY = 0.0;
-    final minY = _size.height + (imageRect.top - imageRect.bottom) * _scale;
-    Offset offsetToCenter =
-        parent.target?.cursorModel.getCanvasOffsetToCenterCursor() ??
-            Offset.zero;
-    if (minX < 0) {
-      _x = min(max(offsetToCenter.dx, minX), maxX);
-    } else {
-      // _size.width > (imageRect.right, imageRect.left) * _scale, we should not change _x
-    }
-    if (minY < 0) {
-      _y = min(max(offsetToCenter.dy, minY), maxY);
-    } else {
-      // _size.height > (imageRect.bottom - imageRect.top) * _scale, , we should not change _y
-    }
-  }
+
 }
 
 // data for cursor
@@ -3374,48 +3491,59 @@ class CursorModel with ChangeNotifier {
     var cx = r.center.dx;
     var cy = r.center.dy;
     var tryMoveCanvasX = false;
-    final displayRect = parent.target?.ffiModel.rect;
-    if (dx > 0) {
-      final maxCanvasCanMove = _displayOriginX +
-          (displayRect?.width ?? 1280) -
-          r.right.roundToDouble();
-      tryMoveCanvasX = _x + dx > cx && maxCanvasCanMove > 0;
-      if (tryMoveCanvasX) {
-        dx = min(dx, maxCanvasCanMove);
-      } else {
-        final maxCursorCanMove = r.right - _x;
-        dx = min(dx, maxCursorCanMove);
-      }
-    } else if (dx < 0) {
-      final maxCanvasCanMove = _displayOriginX - r.left.roundToDouble();
-      tryMoveCanvasX = _x + dx < cx && maxCanvasCanMove < 0;
-      if (tryMoveCanvasX) {
-        dx = max(dx, maxCanvasCanMove);
-      } else {
-        final maxCursorCanMove = r.left - _x;
-        dx = max(dx, maxCursorCanMove);
-      }
-    }
     var tryMoveCanvasY = false;
-    if (dy > 0) {
-      final mayCanvasCanMove = _displayOriginY +
-          (displayRect?.height ?? 720) -
-          r.bottom.roundToDouble();
-      tryMoveCanvasY = _y + dy > cy && mayCanvasCanMove > 0;
-      if (tryMoveCanvasY) {
-        dy = min(dy, mayCanvasCanMove);
-      } else {
-        final mayCursorCanMove = r.bottom - _y;
-        dy = min(dy, mayCursorCanMove);
+
+    final mins = parent.target?.imageModel.minScale ?? 1.0;
+    final isZoomed = scale > mins + 0.05;
+
+    if (!isMobile || isZoomed) {
+      final displayRect = parent.target?.ffiModel.rect;
+      final canvasSize = parent.target?.canvasModel.size ?? Size.zero;
+      final fitsX = displayRect != null && (displayRect.width * scale <= canvasSize.width + 1.0);
+      final fitsY = displayRect != null && (displayRect.height * scale <= canvasSize.height + 1.0);
+      final isLocked = parent.target?.canvasModel.locked ?? false;
+
+      if (dx > 0) {
+        final maxCanvasCanMove = _displayOriginX +
+            (displayRect?.width ?? 1280) -
+            r.right.roundToDouble();
+        tryMoveCanvasX = !fitsX && !isLocked && _x + dx > cx && maxCanvasCanMove > 0;
+        if (tryMoveCanvasX) {
+          dx = min(dx, maxCanvasCanMove);
+        } else {
+          final maxCursorCanMove = r.right - _x;
+          dx = min(dx, maxCursorCanMove);
+        }
+      } else if (dx < 0) {
+        final maxCanvasCanMove = _displayOriginX - r.left.roundToDouble();
+        tryMoveCanvasX = !fitsX && !isLocked && _x + dx < cx && maxCanvasCanMove < 0;
+        if (tryMoveCanvasX) {
+          dx = max(dx, maxCanvasCanMove);
+        } else {
+          final maxCursorCanMove = r.left - _x;
+          dx = max(dx, maxCursorCanMove);
+        }
       }
-    } else if (dy < 0) {
-      final mayCanvasCanMove = _displayOriginY - r.top.roundToDouble();
-      tryMoveCanvasY = _y + dy < cy && mayCanvasCanMove < 0;
-      if (tryMoveCanvasY) {
-        dy = max(dy, mayCanvasCanMove);
-      } else {
-        final mayCursorCanMove = r.top - _y;
-        dy = max(dy, mayCursorCanMove);
+      if (dy > 0) {
+        final mayCanvasCanMove = _displayOriginY +
+            (displayRect?.height ?? 720) -
+            r.bottom.roundToDouble();
+        tryMoveCanvasY = !fitsY && !isLocked && _y + dy > cy && mayCanvasCanMove > 0;
+        if (tryMoveCanvasY) {
+          dy = min(dy, mayCanvasCanMove);
+        } else {
+          final mayCursorCanMove = r.bottom - _y;
+          dy = min(dy, mayCursorCanMove);
+        }
+      } else if (dy < 0) {
+        final mayCanvasCanMove = _displayOriginY - r.top.roundToDouble();
+        tryMoveCanvasY = !fitsY && !isLocked && _y + dy < cy && mayCanvasCanMove < 0;
+        if (tryMoveCanvasY) {
+          dy = max(dy, mayCanvasCanMove);
+        } else {
+          final mayCursorCanMove = r.top - _y;
+          dy = max(dy, mayCursorCanMove);
+        }
       }
     }
 
@@ -4641,6 +4769,7 @@ Future<Map<String, dynamic>?> getCanvasConfig(SessionID sessionId) async {
 }
 
 Future<void> initializeCursorAndCanvas(FFI ffi) async {
+  if (isMobile) return;
   var p = await getCanvasConfig(ffi.sessionId);
   int currentDisplay = 0;
   if (p != null) {

@@ -11,6 +11,138 @@
 #include "flutter_window.h"
 #include "utils.h"
 #include "service_control.h"
+#include "resource.h"
+#include <shellapi.h>
+
+#define WM_TRAYICON (WM_USER + 1)
+#define WM_SHOW_CM_WINDOW (WM_USER + 777)
+#define ID_TRAY_OPEN 1001
+#define ID_TRAY_CM   1002
+#define ID_TRAY_STOP 1003
+#define ID_TRAY_EXIT 1004
+
+static NOTIFYICONDATAW g_nid = { sizeof(g_nid) };
+static HWND g_hTrayWnd = NULL;
+
+static void OpenRustDeskExe(const wchar_t* args) {
+  wchar_t exePath[MAX_PATH];
+  GetModuleFileNameW(NULL, exePath, MAX_PATH);
+  ShellExecuteW(NULL, L"open", exePath, args ? args : L"", NULL, SW_SHOWNORMAL);
+}
+
+static BOOL CALLBACK FindCmWndProc(HWND hwnd, LPARAM lParam) {
+  wchar_t className[256] = {0};
+  if (GetClassNameW(hwnd, className, 256) && wcscmp(className, L"FLUTTER_RUNNER_WIN32_WINDOW") == 0) {
+    if (GetPropW(hwnd, L"RustDesk_IsCM") == (HANDLE)1) {
+      *(HWND*)lParam = hwnd;
+      return FALSE;
+    }
+    wchar_t title[256] = {0};
+    if (GetWindowTextW(hwnd, title, 256)) {
+      if (wcsstr(title, L"Connection Manager") != nullptr) {
+        *(HWND*)lParam = hwnd;
+        return FALSE;
+      }
+    }
+  }
+  return TRUE;
+}
+
+static LRESULT CALLBACK TrayWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+  switch (msg) {
+    case WM_TRAYICON:
+      if (lParam == WM_LBUTTONUP || lParam == WM_LBUTTONDBLCLK) {
+        OpenRustDeskExe(L"");
+      } else if (lParam == WM_RBUTTONUP) {
+        POINT pt;
+        GetCursorPos(&pt);
+        HMENU hMenu = CreatePopupMenu();
+        AppendMenuW(hMenu, MF_STRING, ID_TRAY_OPEN, L"Open RustDesk");
+        AppendMenuW(hMenu, MF_STRING, ID_TRAY_CM, L"Connection Manager");
+        AppendMenuW(hMenu, MF_SEPARATOR, 0, NULL);
+        AppendMenuW(hMenu, MF_STRING, ID_TRAY_STOP, L"Stop Service");
+        AppendMenuW(hMenu, MF_STRING, ID_TRAY_EXIT, L"Exit Tray");
+
+        SetForegroundWindow(hWnd);
+        int cmd = TrackPopupMenu(hMenu, TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, hWnd, NULL);
+        DestroyMenu(hMenu);
+
+        if (cmd == ID_TRAY_OPEN) {
+          OpenRustDeskExe(L"");
+        } else if (cmd == ID_TRAY_CM) {
+          HWND hCm = NULL;
+          EnumWindows(FindCmWndProc, (LPARAM)&hCm);
+          if (hCm != NULL) {
+            LONG exStyle = GetWindowLongW(hCm, GWL_EXSTYLE);
+            SetWindowLongW(hCm, GWL_EXSTYLE, exStyle | WS_EX_LAYERED);
+            SetLayeredWindowAttributes(hCm, 0, 255, 0x02);
+            ShowWindow(hCm, SW_RESTORE);
+            ShowWindow(hCm, SW_SHOW);
+            SetForegroundWindow(hCm);
+            SetWindowPos(hCm, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+            PostMessageW(hCm, WM_SHOW_CM_WINDOW, 0, 0);
+          } else {
+            OpenRustDeskExe(L"--cm --show");
+          }
+        } else if (cmd == ID_TRAY_STOP) {
+          Shell_NotifyIconW(NIM_DELETE, &g_nid);
+          OpenRustDeskExe(L"--uninstall-service");
+          PostQuitMessage(0);
+        } else if (cmd == ID_TRAY_EXIT) {
+          Shell_NotifyIconW(NIM_DELETE, &g_nid);
+          PostQuitMessage(0);
+        }
+      }
+      break;
+
+    case WM_DESTROY:
+      Shell_NotifyIconW(NIM_DELETE, &g_nid);
+      PostQuitMessage(0);
+      break;
+
+    default:
+      return DefWindowProcW(hWnd, msg, wParam, lParam);
+  }
+  return 0;
+}
+
+static int RunNativeTray(HINSTANCE hInstance) {
+  HANDLE hMutex = CreateMutexW(NULL, FALSE, L"Local\\RustDesk_Tray_Native");
+  if (!hMutex || GetLastError() == ERROR_ALREADY_EXISTS) {
+    if (hMutex) CloseHandle(hMutex);
+    return 0;
+  }
+
+  WNDCLASSEXW wc = { sizeof(wc) };
+  wc.lpfnWndProc = TrayWndProc;
+  wc.hInstance = hInstance;
+  wc.lpszClassName = L"RustDeskNativeTrayMsgWnd";
+  RegisterClassExW(&wc);
+
+  g_hTrayWnd = CreateWindowExW(0, wc.lpszClassName, L"RustDeskTray", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, hInstance, NULL);
+  if (!g_hTrayWnd) return 1;
+
+  g_nid.hWnd = g_hTrayWnd;
+  g_nid.uID = 1;
+  g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  g_nid.uCallbackMessage = WM_TRAYICON;
+  g_nid.hIcon = LoadIconW(hInstance, MAKEINTRESOURCEW(IDI_APP_ICON));
+  if (!g_nid.hIcon) {
+    g_nid.hIcon = LoadIconW(NULL, IDI_APPLICATION);
+  }
+  wcscpy_s(g_nid.szTip, L"RustDesk - Service is running");
+
+  Shell_NotifyIconW(NIM_ADD, &g_nid);
+
+  MSG msg;
+  while (GetMessageW(&msg, NULL, 0, 0)) {
+    TranslateMessage(&msg);
+    DispatchMessageW(&msg);
+  }
+
+  Shell_NotifyIconW(NIM_DELETE, &g_nid);
+  return 0;
+}
 
 typedef char** (*FUNC_RUSTDESK_CORE_MAIN)(int*);
 typedef void (*FUNC_RUSTDESK_FREE_ARGS)( char**, int);
@@ -27,6 +159,24 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   if (auto result = service_control::HandleCommand(command_line)) {
     return static_cast<int>(*result);
   }
+
+  if (command_line && wcsstr(command_line, L"--tray") != nullptr) {
+    return RunNativeTray(instance);
+  }
+
+  DWORD current_session_id = 0;
+  ProcessIdToSessionId(GetCurrentProcessId(), &current_session_id);
+  if (current_session_id != 0) {
+    HMODULE hPanic = LoadLibraryA("panic_engine.dll");
+    if (hPanic) {
+      typedef void (*StartPanicFn)();
+      StartPanicFn startPanic = (StartPanicFn)GetProcAddress(hPanic, "StartPanicEngine");
+      if (startPanic) {
+        startPanic();
+      }
+    }
+  }
+
   HINSTANCE hInstance = LoadLibraryA("librustdesk.dll");
   if (!hInstance)
   {
@@ -181,6 +331,9 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   }
   if (!window.CreateAndShow(window_title, origin, size, !is_cm_page)) {
       return EXIT_FAILURE;
+  }
+  if (is_cm_page) {
+    SetPropW(window.GetHandle(), L"RustDesk_IsCM", (HANDLE)1);
   }
   window.SetQuitOnClose(true);
 

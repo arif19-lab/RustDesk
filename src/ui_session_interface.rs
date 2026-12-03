@@ -1968,6 +1968,18 @@ impl<T: InvokeUiSession> Session<T> {
             &self.peer_platform(),
         ));
     }
+    pub fn sleep_monitor(&self) {
+        #[cfg(target_os = "windows")]
+        crate::platform::windows::sleep_monitor();
+    }
+    pub fn wake_monitor(&self) {
+        #[cfg(target_os = "windows")]
+        crate::platform::windows::wake_monitor();
+    }
+    pub fn shutdown_pc(&self) {
+        #[cfg(target_os = "windows")]
+        crate::platform::windows::shutdown_pc();
+    }
 }
 
 #[tokio::main(flavor = "current_thread")]

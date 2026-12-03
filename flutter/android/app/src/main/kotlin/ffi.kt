@@ -28,6 +28,22 @@ object FFI {
     external fun getBuildinOption(key: String): String
     external fun onClipboardUpdate(clips: ByteBuffer)
     external fun isServiceClipboardEnabled(): Boolean
-    external fun setDocumentLogsEnabled(enabled: Boolean)
-    external fun setInputServiceOpen(open: Boolean)
+
+    fun setDocumentLogsEnabled(enabled: Boolean) {
+        try {
+            nativeSetDocumentLogsEnabled(enabled)
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    private external fun nativeSetDocumentLogsEnabled(enabled: Boolean)
+
+    fun setInputServiceOpen(open: Boolean) {
+        try {
+            nativeSetInputServiceOpen(open)
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+
+    private external fun nativeSetInputServiceOpen(open: Boolean)
 }

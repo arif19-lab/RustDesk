@@ -347,6 +347,9 @@ class MainActivity : FlutterActivity() {
                         result.success(false)
                     }
                 }
+                "is_input_open" -> {
+                    result.success(InputService.isOpen)
+                }
                 "check_service" -> {
                     Companion.flutterMethodChannel?.invokeMethod(
                         "on_state_changed",

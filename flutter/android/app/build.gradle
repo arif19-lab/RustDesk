@@ -34,27 +34,46 @@ if (flutterVersionName == null) {
 
 // Add rustls-platform-verifier Android support
 String findRustlsPlatformVerifierMavenDir() {
-    def dependencyText = providers.exec {
-        it.workingDir = new File("../..")
-        commandLine("cargo", "metadata", "--format-version", "1")
-    }.standardOutput.asText.get()
+    def userHome = System.getProperty("user.home")
+    def cargoBin = new File(userHome, ".cargo/bin/cargo.exe")
+    def cargoCmd = cargoBin.exists() ? cargoBin.absolutePath : "cargo"
+    try {
+        def dependencyText = providers.exec {
+            it.workingDir = new File("../..")
+            commandLine(cargoCmd, "metadata", "--format-version", "1")
+        }.standardOutput.asText.get()
 
-    def dependencyJson = new JsonSlurper().parseText(dependencyText)
-    def pkg = dependencyJson.packages.find { it.name == "rustls-platform-verifier-android" }
-    
-    if (pkg == null) {
-        throw new GradleException("rustls-platform-verifier-android package not found in cargo metadata!")
+        def dependencyJson = new JsonSlurper().parseText(dependencyText)
+        def pkg = dependencyJson.packages.find { it.name == "rustls-platform-verifier-android" }
+        
+        if (pkg != null) {
+            def manifestPath = file(pkg.manifest_path)
+            def mavenDir = new File(manifestPath.parentFile, "maven")
+            
+            if (mavenDir.exists()) {
+                println("✓ Found rustls-platform-verifier maven repo at: ${mavenDir.path}")
+                return mavenDir.path
+            }
+        }
+    } catch (Exception e) {
+        println("Cargo exec fallback: searching ~/.cargo directly...")
     }
-    
-    def manifestPath = file(pkg.manifest_path)
-    def mavenDir = new File(manifestPath.parentFile, "maven")
-    
-    if (!mavenDir.exists()) {
-        throw new GradleException("Maven directory not found at: ${mavenDir.path}")
+
+    // Fallback: search in ~/.cargo/registry/src directly
+    def registryDir = new File(userHome, ".cargo/registry/src")
+    if (registryDir.exists()) {
+        def found = registryDir.listFiles()?.findResult { indexDir ->
+            indexDir.listFiles()?.find { it.name.startsWith("rustls-platform-verifier-android") }
+        }
+        if (found != null) {
+            def mavenDir = new File(found, "maven")
+            if (mavenDir.exists()) {
+                println("✓ Found rustls-platform-verifier maven repo directly at: ${mavenDir.path}")
+                return mavenDir.path
+            }
+        }
     }
-    
-    println("✓ Found rustls-platform-verifier maven repo at: ${mavenDir.path}")
-    return mavenDir.path
+    throw new GradleException("rustls-platform-verifier-android maven repo not found!")
 }
 
 
@@ -100,7 +119,7 @@ android {
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId "com.carriez.flutter_hbb"
-        minSdkVersion 22
+        minSdkVersion flutter.minSdkVersion
         targetSdkVersion 36
         versionCode flutterVersionCode.toInteger()
         versionName flutterVersionName
@@ -119,7 +138,7 @@ android {
         release {
             // TODO: Add your own signing config for the release build.
             // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig signingConfigs.release
+            signingConfig keystorePropertiesFile.exists() ? signingConfigs.release : signingConfigs.debug
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules'
         }
     }

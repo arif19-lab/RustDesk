@@ -75,10 +75,11 @@ fn make_tray() -> hbb_common::ResultType<()> {
         None
     };
     let open_i = MenuItem::new(translate("Open".to_owned()), true, None);
+    let cm_i = MenuItem::new(translate("Connection Manager".to_owned()), true, None);
     if let Some(quit_i) = &quit_i {
-        tray_menu.append_items(&[&open_i, quit_i]).ok();
+        tray_menu.append_items(&[&open_i, &cm_i, quit_i]).ok();
     } else {
-        tray_menu.append_items(&[&open_i]).ok();
+        tray_menu.append_items(&[&open_i, &cm_i]).ok();
     }
     let tooltip = |count: usize| {
         if count == 0 {
@@ -127,6 +128,10 @@ fn make_tray() -> hbb_common::ResultType<()> {
                 }
             }
         }
+    };
+
+    let cm_func = move || {
+        crate::ui_interface::send_to_cm(&crate::ipc::Data::ShowCm);
     };
 
     #[cfg(windows)]
@@ -218,9 +223,13 @@ fn make_tray() -> hbb_common::ResultType<()> {
                         .map(|t| t.set_visible(true));
                 } else if event.id == open_i.id() {
                     open_func();
+                } else if event.id == cm_i.id() {
+                    cm_func();
                 }
             } else if event.id == open_i.id() {
                 open_func();
+            } else if event.id == cm_i.id() {
+                cm_func();
             }
         }
 

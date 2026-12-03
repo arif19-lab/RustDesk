@@ -60,3 +60,9 @@ flutter/web/
 /third_party/libdrmtap/
 # Local git worktrees
 .worktrees/
+*dll
+*.log
+flutter/android/build/
+flutter/devtools_options.yaml
+test_cua_execution.py
+flutter/hello_world.py

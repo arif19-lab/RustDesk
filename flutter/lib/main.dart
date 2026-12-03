@@ -20,6 +20,7 @@ import 'package:flutter_hbb/models/state_model.dart';
 import 'package:flutter_hbb/utils/multi_window_manager.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:get/get.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:provider/provider.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -29,6 +30,7 @@ import 'mobile/pages/home_page.dart';
 import 'mobile/pages/server_page.dart';
 import 'mobile/widgets/deploy_dialog.dart';
 import 'models/platform_model.dart';
+import 'services/windows_panic_service.dart';
 
 /// Basic window and launch properties.
 int? kWindowId;
@@ -41,6 +43,10 @@ Future<void> main(List<String> args) async {
 
   debugPrint("launch args: $args");
   kBootArgs = List.from(args);
+
+  if (Platform.isWindows) {
+    WindowsPanicService.instance.init();
+  }
 
   if (!isDesktop) {
     runMobileApp();
@@ -103,7 +109,8 @@ Future<void> main(List<String> args) async {
     debugPrint("--cm started");
     desktopType = DesktopType.cm;
     await windowManager.ensureInitialized();
-    runConnectionManagerScreen();
+    final bool shouldShow = args.contains('--show');
+    runConnectionManagerScreen(show: shouldShow);
   } else if (args.contains('--install')) {
     runInstallPage();
   } else {
@@ -130,7 +137,19 @@ Future<void> initEnv(String appType) async {
   updateSystemWindowTheme();
 }
 
+void _startTrayProcess() {
+  try {
+    Process.start(Platform.resolvedExecutable, ['--tray'], mode: ProcessStartMode.detached);
+  } catch (e) {
+    debugPrint("Failed to start tray process: $e");
+  }
+}
+
 void runMainApp(bool startService) async {
+  if (Platform.isWindows) {
+    WindowsPanicService.instance.init();
+    _startTrayProcess();
+  }
   // register uni links
   await initEnv(kAppTypeMain);
   checkUpdate();
@@ -158,14 +177,10 @@ void runMainApp(bool startService) async {
     // Check the startup argument, if we successfully handle the argument, we keep the main window hidden.
     final handledByUniLinks = await initUniLinks();
     debugPrint("handled by uni links: $handledByUniLinks");
-    if (handledByUniLinks || handleUriLink(cmdArgs: kBootArgs)) {
-      windowManager.hide();
-    } else {
-      windowManager.show();
-      windowManager.focus();
-      // Move registration of active main window here to prevent from async visible check.
-      rustDeskWinManager.registerActiveWindow(kWindowMainId);
-    }
+    await windowManager.show();
+    await windowManager.focus();
+    await windowManager.setOpacity(1);
+    rustDeskWinManager.registerActiveWindow(kWindowMainId);
     windowManager.setOpacity(1);
     windowManager.setTitle(getWindowName());
     // Do not use `windowManager.setResizable()` here.
@@ -181,7 +196,15 @@ void runMobileApp() async {
   draggablePositions.load();
   await Future.wait([gFFI.abModel.loadCache(), gFFI.groupModel.loadCache()]);
   gFFI.userModel.refreshCurrentUser();
-  runApp(App());
+  try {
+    await LiquidGlassWidgets.initialize(enablePerformanceMonitor: false);
+  } catch (e) {
+    debugPrint('LiquidGlassWidgets init: $e');
+  }
+  runApp(LiquidGlassWidgets.wrap(
+    theme: const GlassThemeData.ios27(),
+    child: App(),
+  ));
   await initUniLinks();
 }
 
@@ -282,19 +305,22 @@ void runMultiWindow(
   WindowController.fromWindowId(kWindowId!).show();
 }
 
-void runConnectionManagerScreen() async {
+void runConnectionManagerScreen({bool show = false}) async {
   await initEnv(kAppTypeConnectionManager);
+  await windowManager.ensureInitialized();
+  await windowManager.setPreventClose(true);
   _runApp(
     '',
     const DesktopServerPage(),
     MyTheme.currentThemeMode(),
   );
-  final hide = await bind.cmGetConfig(name: "hide_cm") == 'true';
-  gFFI.serverModel.hideCm = hide;
-  if (hide) {
-    await hideCmWindow(isStartup: true);
-  } else {
+  if (show) {
+    gFFI.serverModel.hideCm = false;
     await showCmWindow(isStartup: true);
+  } else {
+    // Default to hiding CM window silently in background so incoming connection never pops up or interrupts user
+    gFFI.serverModel.hideCm = true;
+    await hideCmWindow(isStartup: true);
   }
   setResizable(false);
   // Start the uni links handler and redirect links to Native, not for Flutter.
@@ -306,9 +332,12 @@ bool _isCmReadyToShow = false;
 showCmWindow({bool isStartup = false}) async {
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
-        size: kConnectionManagerWindowSizeClosedChat, alwaysOnTop: true);
+        size: kConnectionManagerWindowSizeClosedChat,
+        alwaysOnTop: true,
+        skipTaskbar: false);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
     bind.mainHideDock();
+    await windowManager.setSkipTaskbar(false);
     await Future.wait([
       windowManager.show(),
       windowManager.focus(),
@@ -320,9 +349,11 @@ showCmWindow({bool isStartup = false}) async {
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
     if (await windowManager.getOpacity() != 1) {
+      await windowManager.restore();
+      await windowManager.setSkipTaskbar(false);
+      await windowManager.show();
       await windowManager.setOpacity(1);
       await windowManager.focus();
-      await windowManager.minimize(); //needed
       await windowManager.setSizeAlignment(
           kConnectionManagerWindowSizeClosedChat, Alignment.topRight);
       windowOnTop(null);
@@ -333,20 +364,18 @@ showCmWindow({bool isStartup = false}) async {
 hideCmWindow({bool isStartup = false}) async {
   if (isStartup) {
     WindowOptions windowOptions = getHiddenTitleBarWindowOptions(
-        size: kConnectionManagerWindowSizeClosedChat);
+        size: kConnectionManagerWindowSizeClosedChat, skipTaskbar: true);
     windowManager.setOpacity(0);
     await windowManager.waitUntilReadyToShow(windowOptions, null);
     bind.mainHideDock();
-    await windowManager.minimize();
+    await windowManager.setSkipTaskbar(true);
     await windowManager.hide();
     _isCmReadyToShow = true;
   } else if (_isCmReadyToShow) {
-    if (await windowManager.getOpacity() != 0) {
-      await windowManager.setOpacity(0);
-      bind.mainHideDock();
-      await windowManager.minimize();
-      await windowManager.hide();
-    }
+    await windowManager.setOpacity(0);
+    bind.mainHideDock();
+    await windowManager.setSkipTaskbar(true);
+    await windowManager.hide();
   }
 }
 
@@ -402,17 +431,14 @@ WindowOptions getHiddenTitleBarWindowOptions(
     {bool isMainWindow = false,
     Size? size,
     bool center = false,
-    bool? alwaysOnTop}) {
-  var defaultTitleBarStyle = TitleBarStyle.hidden;
-  // we do not hide titlebar on win7 because of the frame overflow.
-  if (kUseCompatibleUiMode) {
-    defaultTitleBarStyle = TitleBarStyle.normal;
-  }
+    bool? alwaysOnTop,
+    bool skipTaskbar = false}) {
+  var defaultTitleBarStyle = TitleBarStyle.normal;
   return WindowOptions(
     size: size,
     center: center,
-    backgroundColor: (isMacOS && isMainWindow) ? null : Colors.transparent,
-    skipTaskbar: false,
+    backgroundColor: null,
+    skipTaskbar: skipTaskbar,
     titleBarStyle: defaultTitleBarStyle,
     alwaysOnTop: alwaysOnTop,
   );

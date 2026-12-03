@@ -21,6 +21,7 @@ import '../../common/widgets/chat_page.dart';
 import '../../models/file_model.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
+import '../../main.dart';
 
 /// Set only by this window's own close control, and only once the user has confirmed. Any other
 /// way the window can go - a session logout closing every window, the window manager, a native
@@ -62,7 +63,26 @@ class _DesktopServerPageState extends State<DesktopServerPage>
   }
 
   @override
-  void onWindowClose() {
+  void onWindowFocus() {
+    gFFI.serverModel.hideCm = false;
+    showCmWindow();
+    super.onWindowFocus();
+  }
+
+  @override
+  void onWindowMinimize() async {
+    gFFI.serverModel.hideCm = true;
+    await hideCmWindow();
+    super.onWindowMinimize();
+  }
+
+  @override
+  void onWindowClose() async {
+    if (gFFI.serverModel.clients.isNotEmpty) {
+      gFFI.serverModel.hideCm = true;
+      await hideCmWindow();
+      return;
+    }
     // Other platforms keep the old behaviour exactly: the ambiguity this guards against is a
     // Linux session logout, which closes every window in the session.
     final byOperator = _cmClosedByOperator || !isLinux;
@@ -335,28 +355,9 @@ class ConnectionManagerState extends State<ConnectionManager>
   }
 
   Future<bool> handleWindowCloseButton() async {
-    var tabController = gFFI.serverModel.tabController;
-    final connLength = tabController.length;
-    if (connLength <= 1) {
-      _cmClosedByOperator = true;
-      windowManager.close();
-      return true;
-    } else {
-      final bool res;
-      if (!option2bool(kOptionEnableConfirmClosingTabs,
-          bind.mainGetLocalOption(key: kOptionEnableConfirmClosingTabs))) {
-        res = true;
-      } else {
-        res = await closeConfirmDialog();
-      }
-      if (res) {
-        // After the dialog, never before it: an external close while it is open must not
-        // inherit an intent the user had not expressed yet.
-        _cmClosedByOperator = true;
-        windowManager.close();
-      }
-      return res;
-    }
+    gFFI.serverModel.hideCm = true;
+    await hideCmWindow();
+    return false;
   }
 }
 
@@ -404,7 +405,8 @@ class _CloseButton extends StatelessWidget {
   Widget build(BuildContext context) {
     return IconButton(
       onPressed: () {
-        windowManager.close();
+        gFFI.serverModel.hideCm = true;
+        hideCmWindow();
       },
       icon: const Icon(
         IconFont.close,
@@ -707,6 +709,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                               connId: client.id,
                               name: "audio",
                               enabled: enabled);
+                          bind.mainSetOption(key: kOptionEnableAudio, value: bool2option(kOptionEnableAudio, enabled));
+                          bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                           setState(() {
                             client.audio = enabled;
                           });
@@ -722,6 +726,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                               connId: client.id,
                               name: "recording",
                               enabled: enabled);
+                          bind.mainSetOption(key: kOptionEnableRecordSession, value: bool2option(kOptionEnableRecordSession, enabled));
+                          bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                           setState(() {
                             client.recording = enabled;
                           });
@@ -739,6 +745,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                               connId: client.id,
                               name: "keyboard",
                               enabled: enabled);
+                          bind.mainSetOption(key: kOptionEnableKeyboard, value: bool2option(kOptionEnableKeyboard, enabled));
+                          bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                           setState(() {
                             client.keyboard = enabled;
                           });
@@ -754,6 +762,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                               connId: client.id,
                               name: "clipboard",
                               enabled: enabled);
+                          bind.mainSetOption(key: kOptionEnableClipboard, value: bool2option(kOptionEnableClipboard, enabled));
+                          bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                           setState(() {
                             client.clipboard = enabled;
                           });
@@ -769,6 +779,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                               connId: client.id,
                               name: "audio",
                               enabled: enabled);
+                          bind.mainSetOption(key: kOptionEnableAudio, value: bool2option(kOptionEnableAudio, enabled));
+                          bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                           setState(() {
                             client.audio = enabled;
                           });
@@ -784,6 +796,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                               connId: client.id,
                               name: "file",
                               enabled: enabled);
+                          bind.mainSetOption(key: kOptionEnableFileTransfer, value: bool2option(kOptionEnableFileTransfer, enabled));
+                          bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                           setState(() {
                             client.file = enabled;
                           });
@@ -799,6 +813,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                               connId: client.id,
                               name: "restart",
                               enabled: enabled);
+                          bind.mainSetOption(key: kOptionEnableRemoteRestart, value: bool2option(kOptionEnableRemoteRestart, enabled));
+                          bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                           setState(() {
                             client.restart = enabled;
                           });
@@ -814,6 +830,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                               connId: client.id,
                               name: "recording",
                               enabled: enabled);
+                          bind.mainSetOption(key: kOptionEnableRecordSession, value: bool2option(kOptionEnableRecordSession, enabled));
+                          bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                           setState(() {
                             client.recording = enabled;
                           });
@@ -831,6 +849,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                                 connId: client.id,
                                 name: "block_input",
                                 enabled: enabled);
+                            bind.mainSetOption(key: kOptionEnableBlockInput, value: bool2option(kOptionEnableBlockInput, enabled));
+                            bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                             setState(() {
                               client.blockInput = enabled;
                             });
@@ -847,6 +867,8 @@ class _PrivilegeBoardState extends State<_PrivilegeBoard> {
                                 connId: client.id,
                                 name: "privacy_mode",
                                 enabled: enabled);
+                            bind.mainSetOption(key: kOptionEnablePrivacyMode, value: bool2option(kOptionEnablePrivacyMode, enabled));
+                            bind.mainSetOption(key: kOptionAccessMode, value: 'custom');
                             setState(() {
                               client.privacyMode = enabled;
                             });
@@ -1023,7 +1045,7 @@ class _CmControlPanel extends StatelessWidget {
             color: MyTheme.accent,
             onClick: () {
               handleElevate(context);
-              windowManager.minimize();
+              hideCmWindow();
             },
             icon: Icon(
               Icons.security_rounded,
@@ -1086,7 +1108,7 @@ class _CmControlPanel extends StatelessWidget {
           child: buildButton(context, color: Colors.green[700], onClick: () {
             handleAccept(context);
             handleElevate(context);
-            windowManager.minimize();
+            hideCmWindow();
           },
               text: 'Accept and Elevate',
               icon: Icon(
@@ -1109,9 +1131,9 @@ class _CmControlPanel extends StatelessWidget {
                       color: MyTheme.accent,
                       onClick: () {
                         handleAccept(context);
-                        windowManager.minimize();
+                        hideCmWindow();
                       },
-                      text: 'Accept',
+                      text: 'Accept & Trust',
                       textColor: Colors.white,
                     ),
                   ],

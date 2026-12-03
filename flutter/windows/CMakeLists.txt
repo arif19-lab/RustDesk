@@ -107,6 +107,28 @@ set(RUSTDESK_LIB "../../target/${RUSTDESK_LIB_BUILD_TYPE}/librustdesk.dll")
 install(FILES "${RUSTDESK_LIB}" DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
 COMPONENT Runtime RENAME librustdesk.dll)
 
+# Custom privacy mode & lockscreen credential provider DLLs
+if(EXISTS "${CMAKE_SOURCE_DIR}/../../WindowInjection.dll")
+  install(FILES "${CMAKE_SOURCE_DIR}/../../WindowInjection.dll"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
+if(EXISTS "${CMAKE_SOURCE_DIR}/../../RustDeskShield.dll")
+  install(FILES "${CMAKE_SOURCE_DIR}/../../RustDeskShield.dll"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
+if(EXISTS "${CMAKE_SOURCE_DIR}/../../panic_engine.dll")
+  install(FILES "${CMAKE_SOURCE_DIR}/../../panic_engine.dll"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}"
+    COMPONENT Runtime)
+endif()
+if(EXISTS "${CMAKE_SOURCE_DIR}/../../res/audio")
+  install(DIRECTORY "${CMAKE_SOURCE_DIR}/../../res/audio"
+    DESTINATION "${INSTALL_BUNDLE_LIB_DIR}/res"
+    COMPONENT Runtime)
+endif()
+
 # Fully re-copy the assets directory on each build to avoid having stale files
 # from a previous install.
 set(FLUTTER_ASSET_DIR_NAME "flutter_assets")

@@ -198,6 +198,8 @@ pub trait InvokeUiCM: Send + Clone + 'static + Sized {
     fn update_voice_call_state(&self, client: &Client);
 
     fn file_transfer_log(&self, action: &str, log: &str);
+
+    fn show_cm(&self);
 }
 
 impl<T: InvokeUiCM> Deref for ConnectionManager<T> {
@@ -660,6 +662,9 @@ impl<T: InvokeUiCM> IpcTaskRunner<T> {
                                 Data::Language(lang) => {
                                     LocalConfig::set_option("lang".to_owned(), lang);
                                     self.cm.change_language();
+                                }
+                                Data::ShowCm => {
+                                    self.cm.show_cm();
                                 }
                                 Data::DataPortableService(ipc::DataPortableService::CmShowElevation(show)) => {
                                     self.cm.show_elevation(show);

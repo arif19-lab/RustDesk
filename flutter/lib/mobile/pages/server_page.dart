@@ -211,7 +211,7 @@ class _ServerPageState extends State<ServerPage> {
                       mainAxisAlignment: MainAxisAlignment.start,
                       children: [
                         buildPresetPasswordWarningMobile(),
-                        gFFI.serverModel.isStart
+                        (gFFI.serverModel.isStart || gFFI.serverModel.mediaOk)
                             ? ServerInfo()
                             : ServiceNotRunningNotification(),
                         const ConnectionManager(),
@@ -249,13 +249,7 @@ class ServiceNotRunningNotification extends StatelessWidget {
             ElevatedButton.icon(
                 icon: const Icon(Icons.play_arrow),
                 onPressed: () {
-                  if (gFFI.userModel.userName.value.isEmpty &&
-                      bind.mainGetLocalOption(key: "show-scam-warning") !=
-                          "N") {
-                    showScamWarning(context, serverModel);
-                  } else {
-                    serverModel.toggleService();
-                  }
+                  serverModel.toggleService();
                 },
                 label: Text(translate("Start service")))
           ],
@@ -626,10 +620,36 @@ class _PermissionCheckerState extends State<PermissionChecker> {
     final permissionChangeLocked = isAndroid &&
         serverModel.clients.any((c) => !c.disconnected) &&
         !allowPermChangeInAcceptWindow;
+    final needsOneTimeSetup = !serverModel.mediaOk ||
+        !serverModel.inputOk ||
+        !serverModel.fileOk ||
+        (hasAudioPermission && !serverModel.audioOk);
     return PaddingCard(
         title: translate("Permissions"),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          serverModel.mediaOk && !hideStopService
+          if (needsOneTimeSetup)
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.verified_user_rounded, size: 18),
+                onPressed: () async {
+                  if (!serverModel.fileOk) {
+                    await serverModel.toggleFile();
+                  }
+                  if (hasAudioPermission && !serverModel.audioOk) {
+                    await serverModel.toggleAudio();
+                  }
+                  if (!serverModel.inputOk) {
+                    await serverModel.toggleInput();
+                  }
+                  if (!serverModel.mediaOk) {
+                    await serverModel.toggleService();
+                  }
+                },
+                label: const Text('One-Time Setup (Allow All)'),
+              ),
+            ).marginOnly(bottom: 8),
+          (serverModel.isStart || serverModel.mediaOk) && !hideStopService
               ? ElevatedButton.icon(
                       style: ButtonStyle(
                           backgroundColor:
@@ -643,11 +663,7 @@ class _PermissionCheckerState extends State<PermissionChecker> {
             PermissionRow(
                 translate("Screen Capture"),
                 serverModel.mediaOk,
-                !serverModel.mediaOk &&
-                        gFFI.userModel.userName.value.isEmpty &&
-                        bind.mainGetLocalOption(key: "show-scam-warning") != "N"
-                    ? () => showScamWarning(context, serverModel)
-                    : serverModel.toggleService),
+                serverModel.toggleService),
           PermissionRow(
             translate("Input Control"),
             serverModel.inputOk,

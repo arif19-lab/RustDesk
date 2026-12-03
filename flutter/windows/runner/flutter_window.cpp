@@ -233,6 +233,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
         SetTimer(hwnd, kForceRedrawTimerId, kForceRedrawIntervalMs, nullptr);
       }
       break;
+    case (WM_USER + 777):
+      {
+        SetWindowLong(hwnd, GWL_EXSTYLE, GetWindowLong(hwnd, GWL_EXSTYLE) | WS_EX_LAYERED);
+        SetLayeredWindowAttributes(hwnd, 0, 255, 0x02);
+        ShowWindow(hwnd, SW_RESTORE);
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+        SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW);
+        return 0;
+      }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

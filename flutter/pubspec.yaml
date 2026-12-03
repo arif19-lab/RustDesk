@@ -110,11 +110,14 @@ dependencies:
   pull_down_button: ^0.9.3
   device_info_plus: ^9.1.0
   qr_flutter: ^4.1.0
-  extended_text: 14.0.0
+  extended_text: 15.0.2
   xterm: 4.0.0
   sqflite: 2.2.0
-  google_fonts: ^6.2.1
+  google_fonts: ^8.1.0
   vector_math: ^2.1.4
+  liquid_glass_widgets: ^1.19.0
+  record: ^7.2.0
+  mp_audio_stream: ^0.3.0
 
 dev_dependencies:
   icons_launcher: ^2.0.4
@@ -127,7 +130,9 @@ dev_dependencies:
 
 dependency_overrides:
   intl: ^0.19.0
-  flutter_plugin_android_lifecycle: 2.0.17
+  flutter_plugin_android_lifecycle: ^2.0.24
+  file_picker: ^8.1.0
+  sqflite: ^2.3.3
 
 # rerun: flutter pub run flutter_launcher_icons
 flutter_icons:
@@ -157,6 +162,12 @@ flutter:
   # To add assets to your application, add an assets section, like this:
   assets:
     - assets/
+    - assets/cua_skills/
+    - assets/avatar/miko/
+    - assets/avatar/miko/sprites/
+
+  shaders:
+    - shaders/cloud_orb.frag
 
   fonts:
     - family: GestureIcons

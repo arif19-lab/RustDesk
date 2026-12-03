@@ -11,6 +11,7 @@ import 'package:flutter_hbb/desktop/widgets/windows_cm_window_position.dart';
 import 'package:flutter_hbb/mobile/pages/home_page.dart';
 import 'package:flutter_hbb/models/platform_model.dart';
 import 'package:flutter_hbb/models/state_model.dart';
+import 'package:flutter_hbb/gemini/gemini.dart';
 import 'package:get/get.dart';
 import 'package:uuid/uuid.dart';
 import 'package:window_manager/window_manager.dart';
@@ -379,6 +380,14 @@ class ChatModel with ChangeNotifier {
       return;
     }
     if (text.isEmpty) return;
+    if (text.startsWith('__GEMINI_PC_TOOL_REQ__:')) {
+      GeminiLiveService.instance.handleRemoteToolRequest(id, text);
+      return;
+    }
+    if (text.startsWith('__GEMINI_PC_TOOL_RES__:')) {
+      GeminiLiveService.instance.handleRemoteToolResponse(text);
+      return;
+    }
     if (desktopType == DesktopType.cm) {
       await showCmWindow();
     }

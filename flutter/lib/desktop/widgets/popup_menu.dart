@@ -149,14 +149,20 @@ abstract class MenuEntryBase<T> {
   });
   List<mod_menu.PopupMenuEntry<T>> build(BuildContext context, MenuConfig conf);
 
-  enabledStyle(BuildContext context) => TextStyle(
-      color: Theme.of(context).textTheme.titleLarge?.color,
-      fontSize: MenuConfig.fontSize,
-      fontWeight: FontWeight.normal);
-  disabledStyle() => TextStyle(
-      color: Colors.grey,
-      fontSize: MenuConfig.fontSize,
-      fontWeight: FontWeight.normal);
+  enabledStyle(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return TextStyle(
+      color: isDark ? const Color(0xFFF1F5F9) : const Color(0xFF1E293B),
+      fontSize: 12.5,
+      fontWeight: FontWeight.w500,
+      letterSpacing: 0.2,
+    );
+  }
+  disabledStyle() => const TextStyle(
+      color: Color(0xFF94A3B8),
+      fontSize: 12.5,
+      fontWeight: FontWeight.w500,
+      letterSpacing: 0.2);
 }
 
 class MenuEntryDivider<T> extends MenuEntryBase<T> {
@@ -486,32 +492,57 @@ abstract class MenuEntrySwitchBase<T> extends MenuEntryBase<T> {
   @override
   List<mod_menu.PopupMenuEntry<T>> build(
       BuildContext context, MenuConfig conf) {
-    textStyle ??= TextStyle(
-            color: Theme.of(context).textTheme.titleLarge?.color,
-            fontSize: MenuConfig.fontSize,
-            fontWeight: FontWeight.normal)
-        .obs;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final style = isEnabled ? enabledStyle(context) : disabledStyle();
     return [
       _MenuEntryButtonItem<T>(
         padding: EdgeInsets.zero,
         height: conf.height,
         child: Container(
-            width: conf.boxWidth,
+            width: conf.boxWidth ?? double.infinity,
             child: TextButton(
+              style: ButtonStyle(
+                padding: MaterialStateProperty.all(
+                  EdgeInsets.symmetric(horizontal: isMobile ? 8.0 : 6.0),
+                ),
+                minimumSize: MaterialStateProperty.all(Size.zero),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                shape: MaterialStateProperty.all(
+                  RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+                ),
+                overlayColor: MaterialStateProperty.resolveWith((states) {
+                  if (states.contains(MaterialState.hovered)) {
+                    return isDark
+                        ? Colors.white.withValues(alpha: 0.08)
+                        : Colors.black.withValues(alpha: 0.05);
+                  }
+                  if (states.contains(MaterialState.pressed)) {
+                    return isDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : Colors.black.withValues(alpha: 0.09);
+                  }
+                  return null;
+                }),
+              ),
               child: Container(
                   padding: padding,
                   alignment: AlignmentDirectional.centerStart,
+                  width: double.infinity,
                   height: conf.height,
                   child: Row(children: [
-                    Obx(() => Text(
-                          text,
-                          style: textStyle!.value,
-                        )),
                     Expanded(
-                        child: Align(
-                      alignment: Alignment.centerRight,
-                      child: Transform.scale(
-                          scale: MenuConfig.iconScale,
+                      child: Text(
+                        text,
+                        style: style,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: Center(
+                        child: Transform.scale(
+                          scale: 0.85,
                           child: Obx(() {
                             if (switchType == SwitchType.sswitch) {
                               return Switch(
@@ -525,6 +556,14 @@ abstract class MenuEntrySwitchBase<T> extends MenuEntryBase<T> {
                               );
                             } else {
                               return Checkbox(
+                                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
+                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+                                side: BorderSide(
+                                  color: isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8),
+                                  width: 1.3,
+                                ),
+                                activeColor: MyTheme.accent,
                                 value: curOption.value,
                                 onChanged: isEnabled
                                     ? (v) {
@@ -534,8 +573,10 @@ abstract class MenuEntrySwitchBase<T> extends MenuEntryBase<T> {
                                     : null,
                               );
                             }
-                          })),
-                    ))
+                          }),
+                        ),
+                      ),
+                    ),
                   ])),
               onPressed: isEnabled
                   ? () {
@@ -704,31 +745,33 @@ class MenuEntrySubMenu<T> extends MenuEntryBase<T> {
       _PopupSubMenuItem<T>(
         enabled: super.enabled!,
         height: conf.height,
-        padding: (padding ?? EdgeInsets.zero)
-            .copyWith(right: (padding?.right ?? 0) + arrowInset),
+        padding: padding ?? EdgeInsets.zero,
         dismissParentOnCanceled: dismissParentOnCanceled,
         entries: entries,
         config: conf,
         child: Row(children: [
-          Obx(() => Text(
-                text,
-                style: super.enabled!.value
-                    ? enabledStyle(context)
-                    : disabledStyle(),
-              )),
           Expanded(
-              child: Align(
-            alignment: Alignment.centerRight,
-            child: Transform.scale(
-              scale: arrowScale,
+            child: Obx(() => Text(
+                  text,
+                  style: super.enabled!.value
+                      ? enabledStyle(context)
+                      : disabledStyle(),
+                  overflow: TextOverflow.ellipsis,
+                )),
+          ),
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: Center(
               child: Obx(() => Icon(
-                    Icons.keyboard_arrow_right,
+                    Icons.keyboard_double_arrow_right_rounded,
+                    size: 14,
                     color: super.enabled!.value
-                        ? Theme.of(context).unselectedWidgetColor
+                        ? (Theme.of(context).brightness == Brightness.dark ? const Color(0xFF64748B) : const Color(0xFF94A3B8))
                         : disabledStyle().color,
                   )),
             ),
-          ))
+          ),
         ]),
       )
     ];
@@ -893,14 +936,24 @@ class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
 
   @override
   Widget build(BuildContext context) {
-    final highlight = Theme.of(context).colorScheme.onSurface.withOpacity(0.08);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final highlight = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : Colors.black.withValues(alpha: 0.05);
     final trigger = Obx(() => MouseRegion(
           onEnter: (_) => _hoverTrigger(true),
           onExit: (_) => _hoverTrigger(false),
           child: TextButton(
             onPressed: widget.enabled.value ? _openSubmenu : null,
             style: ButtonStyle(
-              shape: const MaterialStatePropertyAll(RoundedRectangleBorder()),
+              padding: MaterialStateProperty.all(
+                EdgeInsets.symmetric(horizontal: isMobile ? 8.0 : 6.0),
+              ),
+              minimumSize: MaterialStateProperty.all(Size.zero),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: MaterialStateProperty.all(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+              ),
               backgroundColor: MaterialStateProperty.resolveWith((states) =>
                   !states.contains(MaterialState.disabled) &&
                           (_submenuOpen ||
@@ -909,23 +962,21 @@ class _PopupSubMenuItemState<T> extends State<_PopupSubMenuItem<T>> {
                               states.contains(MaterialState.pressed))
                       ? highlight
                       : Colors.transparent),
-              overlayColor: const MaterialStatePropertyAll(Colors.transparent),
+              overlayColor: MaterialStateProperty.resolveWith((states) {
+                if (states.contains(MaterialState.hovered)) {
+                  return isDark
+                      ? Colors.white.withValues(alpha: 0.08)
+                      : Colors.black.withValues(alpha: 0.05);
+                }
+                return Colors.transparent;
+              }),
             ),
-            // Retain the old spacing, with one focus stop and one hover highlight.
-            child: ExcludeFocus(
-              child: TextButton(
-                onPressed: widget.enabled.value ? _openSubmenu : null,
-                style: const ButtonStyle(
-                  overlayColor: MaterialStatePropertyAll(Colors.transparent),
-                  splashFactory: NoSplash.splashFactory,
-                ),
-                child: Container(
-                  alignment: AlignmentDirectional.centerStart,
-                  height: widget.height,
-                  padding: widget.padding,
-                  child: widget.child,
-                ),
-              ),
+            child: Container(
+              alignment: AlignmentDirectional.centerStart,
+              width: double.infinity,
+              height: widget.height,
+              padding: widget.padding,
+              child: widget.child,
             ),
           ),
         ));
@@ -992,8 +1043,32 @@ class MenuEntryButton<T> extends MenuEntryBase<T> {
   Widget _buildChild(BuildContext context, MenuConfig conf) {
     super.enabled ??= true.obs;
     return Obx(() => Container(
-        width: conf.boxWidth,
+        width: conf.boxWidth ?? double.infinity,
         child: TextButton(
+          style: ButtonStyle(
+            padding: MaterialStateProperty.all(
+              EdgeInsets.symmetric(horizontal: isMobile ? 8.0 : 6.0),
+            ),
+            minimumSize: MaterialStateProperty.all(Size.zero),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            shape: MaterialStateProperty.all(
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+            ),
+            overlayColor: MaterialStateProperty.resolveWith((states) {
+              final isDark = Theme.of(context).brightness == Brightness.dark;
+              if (states.contains(MaterialState.hovered)) {
+                return isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : Colors.black.withValues(alpha: 0.05);
+              }
+              if (states.contains(MaterialState.pressed)) {
+                return isDark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.black.withValues(alpha: 0.09);
+              }
+              return null;
+            }),
+          ),
           onPressed: super.enabled!.value
               ? () {
                   if (super.dismissOnClicked && Navigator.canPop(context)) {
@@ -1006,6 +1081,7 @@ class MenuEntryButton<T> extends MenuEntryBase<T> {
                 }
               : null,
           child: Container(
+            width: double.infinity,
             padding: padding,
             alignment: AlignmentDirectional.centerStart,
             constraints:

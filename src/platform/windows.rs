@@ -1335,6 +1335,59 @@ pub fn lock_screen() {
     }
 }
 
+/// Turn off the monitor (sleep display)
+pub fn sleep_monitor() {
+    extern "system" {
+        pub fn SendMessageW(hwnd: usize, msg: u32, wparam: usize, lparam: isize) -> isize;
+    }
+    const HWND_BROADCAST: usize = 0xFFFF;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const SC_MONITORPOWER: usize = 0xF170;
+    // 2 = Power off
+    unsafe {
+        SendMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, 2);
+    }
+}
+
+/// Turn on the monitor (wake display)
+pub fn wake_monitor() {
+    extern "system" {
+        pub fn SendMessageW(hwnd: usize, msg: u32, wparam: usize, lparam: isize) -> isize;
+        pub fn mouse_event(dwFlags: u32, dx: u32, dy: u32, dwData: u32, dwExtraInfo: usize);
+    }
+    const HWND_BROADCAST: usize = 0xFFFF;
+    const WM_SYSCOMMAND: u32 = 0x0112;
+    const SC_MONITORPOWER: usize = 0xF170;
+    const MOUSEEVENTF_MOVE: u32 = 0x0001;
+
+    // -1 = Monitor on
+    unsafe {
+        SendMessageW(HWND_BROADCAST, WM_SYSCOMMAND, SC_MONITORPOWER, -1);
+        // Small mouse move to ensure wake
+        mouse_event(MOUSEEVENTF_MOVE, 1, 1, 0, 0);
+    }
+}
+
+/// Shutdown the PC
+pub fn shutdown_pc() {
+    extern "system" {
+        pub fn ExitWindowsEx(uFlags: u32, dwReason: u32) -> BOOL;
+    }
+    const EWX_SHUTDOWN: u32 = 0x00000001;
+    const EWX_FORCE: u32 = 0x00000004;
+    const SHTDN_REASON_MAJOR_OTHER: u32 = 0x00000000;
+    const SHTDN_REASON_MINOR_OTHER: u32 = 0x00000000;
+    const SHTDN_REASON_FLAG_PLANNED: u32 = 0x80000000;
+
+    let reason = SHTDN_REASON_MAJOR_OTHER
+        | SHTDN_REASON_MINOR_OTHER
+        | SHTDN_REASON_FLAG_PLANNED;
+
+    unsafe {
+        ExitWindowsEx(EWX_SHUTDOWN | EWX_FORCE, reason);
+    }
+}
+
 const IS1: &str = "{54E86BC2-6C85-41F3-A9EB-1A94AC9B1F93}_is1";
 
 fn get_subkey(name: &str, wow: bool) -> String {
@@ -1524,13 +1577,21 @@ pub fn copy_raw_cmd(src_raw: &str, _raw: &str, _path: &str) -> ResultType<String
 
 pub fn copy_exe_cmd(src_exe: &str, exe: &str, path: &str) -> ResultType<String> {
     let main_exe = copy_raw_cmd(src_exe, exe, path)?;
+    let src_dir = PathBuf::from(src_exe)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
     Ok(format!(
         "
         {main_exe}
         copy /Y \"{ORIGIN_PROCESS_EXE}\" \"{path}\\{broker_exe}\"
+        if exist \"{src_dir}\\WindowInjection.dll\" copy /Y \"{src_dir}\\WindowInjection.dll\" \"{path}\\WindowInjection.dll\"
+        if exist \"{src_dir}\\RustDeskShield.dll\" copy /Y \"{src_dir}\\RustDeskShield.dll\" \"{path}\\RustDeskShield.dll\"
         ",
         ORIGIN_PROCESS_EXE = win_topmost_window::ORIGIN_PROCESS_EXE,
         broker_exe = win_topmost_window::INJECTED_PROCESS_EXE,
+        src_dir = src_dir,
+        path = path,
     ))
 }
 
@@ -1634,6 +1695,11 @@ fn get_after_install(
         })
         .unwrap_or_default();
 
+    let install_dir = PathBuf::from(exe)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default();
+
     format!("
     chcp 65001
     reg add HKEY_CLASSES_ROOT\\.{ext} /f
@@ -1660,6 +1726,14 @@ fn get_after_install(
     )
     {create_service}
     reg add HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System /f /v SoftwareSASGeneration /t REG_DWORD /d 1
+    if exist \"{install_dir}\\RustDeskShield.dll\" (
+        copy /Y \"{install_dir}\\RustDeskShield.dll\" \"%SystemRoot%\\System32\\RustDeskShield.dll\"
+        reg add \"HKLM\\SOFTWARE\\Classes\\CLSID\\{{A735A943-BB41-45A5-A444-2CD08FAFC000}}\" /ve /d \"RustDesk Credential Provider\" /f
+        reg add \"HKLM\\SOFTWARE\\Classes\\CLSID\\{{A735A943-BB41-45A5-A444-2CD08FAFC000}}\\InprocServer32\" /ve /d \"%SystemRoot%\\System32\\RustDeskShield.dll\" /f
+        reg add \"HKLM\\SOFTWARE\\Classes\\CLSID\\{{A735A943-BB41-45A5-A444-2CD08FAFC000}}\\InprocServer32\" /v \"ThreadingModel\" /d \"Apartment\" /f
+        reg add \"HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Authentication\\Credential Providers\\{{A735A943-BB41-45A5-A444-2CD08FAFC000}}\" /ve /d \"RustDesk Credential Provider\" /f
+        reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\Personalization\" /v \"NoLockScreen\" /t REG_DWORD /d 1 /f
+    )
     ", create_service=get_create_service(&exe))
 }
 
