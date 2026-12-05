@@ -16,9 +16,9 @@ echo.
 
 echo [1/3] Copying DLLs to System32 and RustDesk...
 taskkill /F /IM RuntimeBroker_rustdesk.exe >nul 2>&1
-copy /Y "C:\Users\Imran\ref_rustdesk\RustDeskShield.dll" "C:\Windows\System32\RustDeskShield.dll"
-copy /Y "C:\Users\Imran\ref_rustdesk\RustDeskShield.dll" "C:\Program Files\RustDesk\RustDeskShield.dll"
-copy /Y "C:\Users\Imran\ref_rustdesk\WindowInjection.dll" "C:\Program Files\RustDesk\WindowInjection.dll"
+copy /Y "%~dp0RustDeskShield.dll" "C:\Windows\System32\RustDeskShield.dll"
+copy /Y "%~dp0RustDeskShield.dll" "C:\Program Files\RustDesk\RustDeskShield.dll"
+copy /Y "%~dp0WindowInjection.dll" "C:\Program Files\RustDesk\WindowInjection.dll"
 
 echo.
 echo [2/3] Registering Credential Provider into Windows Registry...

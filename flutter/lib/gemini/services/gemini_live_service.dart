@@ -70,6 +70,11 @@ class GeminiLiveService {
   bool _micStarting = false;
   DateTime? _playbackTurnStartAt;
   DateTime _playbackEndAt = DateTime.fromMillisecondsSinceEpoch(0);
+  // Speaker bleed, as a ratio of raw mic RMS to the time-aligned playback level.
+  // Tracked as a running minimum: bleed is the floor of that ratio, while the
+  // user speaking only pushes it up, so the estimate converges on the echo path.
+  double _echoCoupling = 0.6;
+  DateTime _lastEchoLogAt = DateTime.fromMillisecondsSinceEpoch(0);
   Timer? _speakingEndTimer;
   Timer? _userPopInTimer;
   String? _activeUserPopInTurnId;
@@ -111,10 +116,13 @@ class GeminiLiveService {
   void handleRemoteToolResponse(String raw) => _pcTools.handleRemoteResponse(raw);
   final GeminiPcTools _pcTools = GeminiPcTools();
 
-  GeminiEmotionMode get activeEmotion => kGeminiEmotionModes.firstWhere(
-        (e) => e.id == selectedEmotionId.value,
-        orElse: () => kGeminiEmotionModes.first,
-      );
+  GeminiEmotionMode get activeEmotion {
+    final pinned = activePersona.emotionId;
+    return kGeminiEmotionModes.firstWhere(
+      (e) => e.id == (pinned ?? selectedEmotionId.value),
+      orElse: () => kGeminiEmotionModes.first,
+    );
+  }
 
   GeminiPersona get activePersona => kGeminiPersonas.firstWhere(
         (p) => p.id == selectedPersonaId.value,
@@ -206,6 +214,15 @@ foreach ($t in $targets) {
   Future<void> setEmotion(String emotionId) async {
     selectedEmotionId.value = emotionId;
     await bind.mainSetLocalOption(key: _optEmotion, value: emotionId);
+    if (activePersona.emotionId != null) {
+      // Kept so it applies to the next persona that lets the picker through, but
+      // it changes nothing right now: the persona owns the acting mode. Reporting a
+      // switch that did not happen, and reconnecting for it, would only throw the
+      // session memory away for no effect.
+      addLog('EMOTION',
+          '${activePersona.name} keeps ${activeEmotion.shortTag} — saved for other personas');
+      return;
+    }
     addLog('EMOTION', 'Switched acting mode to ${activeEmotion.shortTag}');
     if (isConnected.value && _ws != null) {
       // Reconnect with clean systemInstruction so previous normal-voice audio
@@ -232,13 +249,24 @@ foreach ($t in $targets) {
     await bind.mainSetLocalOption(key: _optVoice, value: persona.defaultVoice);
     addLog('PERSONA',
         'Switched persona to ${persona.name} (${persona.defaultVoice})');
+    if (persona.emotionId != null) {
+      addLog('EMOTION',
+          '${persona.name} pins acting mode to ${activeEmotion.shortTag} — picker ignored');
+    }
     if (isConnected.value && _ws != null) {
-      if (persona.defaultVoice == prevVoice) {
+      // Companions must always rebuild the session. A resumption handle restores
+      // the previous server-side session, and the server keeps the speechConfig it
+      // was resumed with, so the new voice is logged locally but never actually
+      // heard. Same reason the voice-change path cannot go through the shortcut.
+      final needsFreshSession = persona.id == 'girlfriend' ||
+          persona.id == 'shameless' ||
+          persona.defaultVoice != prevVoice;
+      if (needsFreshSession) {
+        await reconnectLive();
+      } else {
         _injectDirectorUpdate(
           '[PERSONA DIRECTOR UPDATE — Adopt this persona immediately without acknowledging this meta-instruction]: ${persona.instruction}\n${activeEmotion.promptInstruction}',
         );
-      } else {
-        await reconnectLive();
       }
     }
   }
@@ -270,7 +298,7 @@ foreach ($t in $targets) {
   }
 
   void _reinforceLockedEmotion() {
-    if (selectedEmotionId.value == 'auto_affective') return;
+    if (activeEmotion.id == 'auto_affective') return;
     final emo = activeEmotion;
     _injectDirectorUpdate(
       '[EMOTION LOCK — ${emo.shortTag.toUpperCase()}]: Maintain this exact vocal emotion on your next response without mentioning this note: ${emo.promptInstruction}',
@@ -665,14 +693,17 @@ foreach ($t in $targets) {
       }
     });
     Stream<Uint8List> stream;
+    final isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
     RecordConfig micConfig(int rate, int channels) => RecordConfig(
           encoder: AudioEncoder.pcm16bits,
           sampleRate: rate,
           numChannels: channels,
           device: selectedInputDevice.value,
-          echoCancel: true,
-          noiseSuppress: true,
-          autoGain: true,
+          // On Windows desktop, MediaFoundation noiseSuppress/autoGain gates quiet
+          // speech onset to 0.00000 and fights our software AGC. Keep raw PCM on desktop.
+          echoCancel: !isDesktop,
+          noiseSuppress: !isDesktop,
+          autoGain: !isDesktop,
         );
     if (force48k) {
       // Silent-stream rescue: skip the 16kHz attempt and go straight to 48kHz stereo.
@@ -694,8 +725,10 @@ foreach ($t in $targets) {
     var packetCount = 0;
     var peakRms = 0.0;
     var silentCount = 0;
+    var hasSeenNonZeroAudio = false;
     var restartingFor48k = false;
-    var runningGain = 10.0;
+    var runningGain = 18.0;
+    var noiseHangover = 0;
 
     void processAndQueueAlignedChunk(Uint8List aligned) {
       final bdIn = ByteData.sublistView(aligned);
@@ -781,47 +814,50 @@ foreach ($t in $targets) {
       final rawRms = math.sqrt(rawSumSq / pcm16kIn.length);
 
       if (rawRms > peakRms) peakRms = rawRms;
+      if (rawRms > 0.0) hasSeenNonZeroAudio = true;
 
       // Desktop Studio Audio Pipeline:
-      // Realtek on Windows WASAPI delivers clean line-level PCM (~0.003 - 0.008 RMS).
-      // We apply smooth, non-chopping digital gain targeting nominal speech level (~0.09 RMS / -21 dBFS).
-      // While agent is actively outputting speech, mic is gently ducked (0.15x) to eliminate speaker-loop barge-in.
-      final isDesktop = Platform.isWindows || Platform.isMacOS || Platform.isLinux;
       double effectiveGain = 1.0;
 
       if (isDesktop) {
-        // Continuous Adaptive Speech Gain (WebRTC-style smoothed AGC):
-        // Realtek on Windows WASAPI captures raw mic at ~0.002 - 0.010 RMS.
-        // We target broadcast speech level (~0.065 RMS / -24 dBFS) with smooth continuous tracking:
-        // - Initial speech gain rests at ~6.5x (bringing 0.008 RMS to 0.052 RMS for instant VAD trigger).
-        // - For active voice (rawRms >= 0.002), target is adapted between 3.5x and 10.0x.
-        // - For ambient silence (rawRms < 0.002), target relaxes toward 5.0x (fan noise remains silent).
-        // - EMA smoothing (0.75 / 0.25) prevents abrupt steps, clicks, or gating artifacts.
-        // - No gating: initial words ("What is your...") are never dropped!
-        // Soft-speech lift: Windows has no OS AGC, so quiet/soft speech must be
-        // amplified HARD or Gemini's VAD never triggers ("have to speak loudly").
-        // Laptop mics often capture speech at rawRms ~0.0002-0.001 (peak ~0.001),
-        // which needs very large gain. The peak-limiter below prevents clipping.
-        // - Active voice (rawRms >= 0.0015): target ~0.08 RMS, gain 4x..24x.
-        // - Soft voice (0.0006 .. 0.0015): lift toward 24x.
-        // - Very soft (0.00015 .. 0.0006): big gain toward 0.06 RMS, up to 60x.
-        // - Near-silence (< 0.00015): relax to 8x so steady hiss is not amplified.
+        // Modern Dual-Rate Speech AGC (WebRTC-style):
+        // - Active voice (rawRms >= 0.0015): target ~0.075 RMS, gain 3x..24x
+        // - Soft voice (0.0005 .. 0.0015): lift toward ~0.065 RMS, gain 16x..32x
+        // - Very soft laptop mic (0.00015 .. 0.0005): lift toward ~0.050 RMS, gain 24x..48x
+        // - True ambient silence (< 0.00015): attenuate hiss while keeping runningGain primed
         double desiredGain;
         if (rawRms >= 0.0015) {
-          desiredGain = (0.08 / rawRms).clamp(4.0, 16.0);
-          final adapt = packetCount < 8 ? 0.5 : 0.25;
+          noiseHangover = 3;
+          desiredGain = (0.075 / rawRms).clamp(3.0, 24.0);
+          final adapt = packetCount < 15
+              ? 0.65
+              : (desiredGain < runningGain ? 0.45 : 0.28);
           runningGain = runningGain * (1.0 - adapt) + desiredGain * adapt;
           effectiveGain = runningGain;
         } else if (rawRms >= 0.0005) {
-          desiredGain = 12.0;
-          final adapt = packetCount < 8 ? 0.5 : 0.25;
+          noiseHangover = 3;
+          desiredGain = (0.065 / rawRms).clamp(16.0, 32.0);
+          final adapt = packetCount < 15
+              ? 0.65
+              : (desiredGain < runningGain ? 0.45 : 0.32);
+          runningGain = runningGain * (1.0 - adapt) + desiredGain * adapt;
+          effectiveGain = runningGain;
+        } else if (rawRms >= 0.00015) {
+          noiseHangover = 3;
+          desiredGain = (0.050 / rawRms).clamp(24.0, 48.0);
+          final adapt = packetCount < 15 ? 0.60 : 0.32;
           runningGain = runningGain * (1.0 - adapt) + desiredGain * adapt;
           effectiveGain = runningGain;
         } else {
-          // Ambient silence/hiss (< 0.0005): attenuate so VAD doesn't hallucinate
-          // phantom words, while keeping runningGain primed (~8x) for instant short words.
-          runningGain = runningGain * 0.9 + 8.0 * 0.1;
-          effectiveGain = 0.5;
+          // True silence/fan floor (< 0.00015): keep short 3-pkt hangover for natural
+          // inter-word decay, then clamp to pure 0.0 so zero background noise reaches VAD.
+          runningGain = runningGain * 0.92 + 16.0 * 0.08;
+          if (noiseHangover > 0) {
+            noiseHangover--;
+            effectiveGain = runningGain * 0.55;
+          } else {
+            effectiveGain = 0.0;
+          }
         }
 
         // Peak-limiter guard: ensure frame peak NEVER exceeds 26,000 (prevents harsh distortion)
@@ -838,10 +874,50 @@ foreach ($t in $targets) {
         }
       }
 
-      // No OS-level echo cancellation on Windows. Duck the mic while the
-      // agent is speaking to cut speaker-bleed while keeping loud barge-in alive.
-      if (isDesktop && isAgentSpeaking.value) {
-        effectiveGain = math.min(effectiveGain * 0.15, 1.5);
+      // Watchdog: never leave isAgentSpeaking stuck true after playback finishes.
+      if (isAgentSpeaking.value &&
+          _speakingEndTimer == null &&
+          DateTime.now().isAfter(
+              _playbackEndAt.add(const Duration(milliseconds: 800)))) {
+        isAgentSpeaking.value = false;
+      }
+
+      // The `record` Windows plugin never applies echoCancel (it parses the flag
+      // and ignores it), so speakers always bleed into the mic. Bleed scales with
+      // whatever is playing right now, so gate the mic against the time-aligned
+      // playback level instead of a fixed "loud enough to be the user" threshold:
+      // below the gate the agent would hear itself, above it the user is louder
+      // than the echo and can barge in without headphones.
+      final inPlaybackEchoWindow = isAgentSpeaking.value ||
+          DateTime.now().isBefore(
+              _playbackEndAt.add(const Duration(milliseconds: 420)));
+      if (isDesktop && inPlaybackEchoWindow) {
+        final refLevel = samplePlaybackAudioLevel();
+        if (refLevel > 0.08) {
+          final ratio = rawRms / refLevel;
+          // A chunk that lands in a gap between the agent's words reads as near-zero
+          // mic energy; ignore it so the estimate never collapses to "no echo".
+          if (ratio < _echoCoupling && rawRms > 0.0006) {
+            _echoCoupling = ratio;
+          } else if (ratio < _echoCoupling * 3.0) {
+            // Only nudge upward for readings near the echo floor; a large jump is
+            // the user speaking over it, which must not inflate the gate.
+            _echoCoupling += (ratio - _echoCoupling) * 0.002;
+          }
+          _echoCoupling = _echoCoupling.clamp(0.005, 2.0);
+        }
+        final echoGate = math.max(_echoCoupling * refLevel * 1.7, 0.0004);
+        if (rawRms < echoGate) {
+          effectiveGain = 0.0;
+          noiseHangover = 0;
+        } else if (DateTime.now().difference(_lastEchoLogAt) >
+            const Duration(seconds: 4)) {
+          _lastEchoLogAt = DateTime.now();
+          addLog(
+            'BARGE-IN',
+            'User over echo: rawRms=${rawRms.toStringAsFixed(5)}, ref=${refLevel.toStringAsFixed(3)}, bleed~${(_echoCoupling * refLevel).toStringAsFixed(5)}',
+          );
+        }
       }
 
       // Processed mic audio (with smooth AGC gain, sent to Gemini):
@@ -882,22 +958,24 @@ foreach ($t in $targets) {
       // (re)open (first packet logged rawRms=0.00000). Ignore that window so a mic
       // that is simply warming up after a long idle is NOT mistaken for a dead
       // device and needlessly switched to 48kHz.
+      // Only treat exact-zero PCM (rawRms == 0.0) before any audio has ever been seen
+      // as a dead/rejected 16kHz hardware stream; once non-zero audio has arrived,
+      // silence during pauses must NOT trigger a 48kHz stream restart.
       final warmedUp = packetCount > 25; // ~400ms @ 100ms chunks
-      if (rawRms < 0.00001) {
+      if (rawRms == 0.0 && !hasSeenNonZeroAudio) {
         if (!warmedUp) {
-          // Cold-start: ignore the warm-up window, do not count as silence.
           silentCount = 0;
         } else {
           silentCount++;
           if (silentCount == 15) {
             addLog('MIC',
-                'Warning: 15 silent/zero PCM chunks in a row — mic may be blocked or muted',
+                'Warning: 15 zero PCM chunks in a row — mic may be muted or blocked',
                 isError: true);
           }
           if (silentCount == 40 && !force48k && !restartingFor48k) {
             restartingFor48k = true;
             addLog('MIC',
-                'Silent stream confirmed (40 chunks) — switching mic to 48kHz',
+                'Dead/zero stream confirmed (40 chunks) — switching mic to 48kHz',
                 isError: true);
             Future.microtask(() async {
               if (!isMicActive.value) return;
@@ -1297,6 +1375,15 @@ foreach ($t in $targets) {
 
   Future<void> reconnectLive() async {
     if (!isConnected.value) return;
+    // A reconnect keeps the audio player alive (keepAudioOut), so anything still
+    // queued there from the old session keeps playing into the new one: the
+    // cut-off words of the previous answer leak past the switch, and the new
+    // answer lands on top of them.
+    _flushAudioOutput();
+    // Every reconnect here is a config change (voice, persona, acting mode,
+    // language, thinking) and a fresh session starts with no memory of the
+    // conversation, so re-seed its tail instead of losing where you were.
+    _pendingContextCarryover = true;
     await connectLive(withAudio: isMicActive.value);
   }
 
@@ -1504,6 +1591,7 @@ foreach ($t in $targets) {
 
   bool _loggedUserTurnRx = false;
   bool _loggedAgentTurnRx = false;
+  bool _hasOutputTranscriptionInTurn = false;
 
   void _handleWsMessage(dynamic raw) {
     try {
@@ -1520,6 +1608,7 @@ foreach ($t in $targets) {
         _setupDone = true;
         _loggedUserTurnRx = false;
         _loggedAgentTurnRx = false;
+        _hasOutputTranscriptionInTurn = false;
         _retried1011 = false;
         addLog('LIVE', 'Session setup complete — ready for instant voice');
         _flushPendingPcmToWs(force: true);
@@ -1583,6 +1672,7 @@ foreach ($t in $targets) {
         if (serverContent['interrupted'] == true) {
           addLog('BARGE-IN', 'User interrupted — flushing audio queue');
           _loggedAgentTurnRx = false;
+        _hasOutputTranscriptionInTurn = false;
           _flushAudioOutput();
           _finalizeAgentTurn();
         }
@@ -1643,6 +1733,7 @@ foreach ($t in $targets) {
               _loggedUserTurnRx = false;
             }
             _appendAgentChunk(chunk);
+            _hasOutputTranscriptionInTurn = true;
             sentAgentText = true;
           }
         }
@@ -1659,7 +1750,9 @@ foreach ($t in $targets) {
                 _handleToolCalls([p['functionCall']]);
                 continue;
               }
-              if (!sentAgentText && p['text'] is String) {
+              if (!sentAgentText &&
+                  !_hasOutputTranscriptionInTurn &&
+                  p['text'] is String) {
                 final txt = p['text'] as String;
                 if (!txt.contains('call:thinker') && !txt.contains('thinker_agent')) {
                   textBuf.write(txt);
@@ -1688,6 +1781,7 @@ foreach ($t in $targets) {
           final wasSilent = !_loggedAgentTurnRx && _activeToolCalls == 0;
           _loggedUserTurnRx = false;
           _loggedAgentTurnRx = false;
+        _hasOutputTranscriptionInTurn = false;
           if (_activeToolCalls == 0) {
             _finalizeAgentTurn();
             if (!wasSilent) {
@@ -1914,11 +2008,16 @@ foreach ($t in $targets) {
 
   void _sendCarryoverContext() {
     if (_ws == null || !isConnected.value) return;
+    // Only what the user said. Carrying your own previous replies teaches the new
+    // session the old voice: after a persona, voice or acting-mode change the model
+    // copies the demonstrated style instead of the systemInstruction it was just
+    // given, which is exactly what makes a switch feel like it never happened.
     final recent = turns
-        .where((t) => !t.isStreaming && t.text.trim().isNotEmpty)
+        .where((t) =>
+            t.role == 'user' && !t.isStreaming && t.text.trim().isNotEmpty)
         .toList();
     if (recent.isEmpty) return;
-    final tail = recent.length > 4 ? recent.sublist(recent.length - 4) : recent;
+    final tail = recent.length > 8 ? recent.sublist(recent.length - 8) : recent;
     final payloadTurns = tail
         .map((t) => {
               'role': t.role == 'user' ? 'user' : 'model',

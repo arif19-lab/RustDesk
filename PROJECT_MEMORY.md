@@ -31,8 +31,8 @@
 - **Gemini Live Voice & PC Tools (`flutter/lib/gemini/`):** Google-standard `gemini-3.8-live` + `gemini-3.8-live-extended-thinking` over WebSocket (`sessionResumption`, `contextWindowCompression`, 100ms 16kHz PCM mic, 24kHz audio output, 10-language lock, Win32 GDI FFI `inspect_screen`, native file/shell/web_fetch tools, and remote RustDesk bridge for mobile).
 
 ## 5. Pending / Release Blockers
-- **Auto-Load Custom Services in Tray (`main.cpp` `--tray`):** Load `panic_engine.dll` directly from the `--tray` native Win32 process (not only `main.dart`) so custom features work automatically on PC boot without needing the user to manually click `Open RustDesk`.
-- **Untracked Git Files:** `src/platform/windows_panic.rs`, `panic_engine.dll`, `RustDeskShield.dll`, `WindowInjection.dll`, `res/audio/`, `src/panic_engine_native.cpp`, `Deploy.bat`, `deploy.ps1` — must be committed before fresh `git clone` or CI build (`src/platform/mod.rs` requires `windows_panic`).
+- **Auto-Load Custom Services in Tray:** Done. `main.cpp` `EnsurePanicEngine()` arms `panic_engine.dll` from the `--tray` process (single-owner mutex + `ProgramData` fallback), so panic is live at boot without opening RustDesk; Dart no longer starts a second engine. `deploy.ps1` now registers the credential provider (`RustDeskShield.dll`, `NoLockScreen`) the same way `install_me` does.
+- **Untracked Binary DLLs:** `panic_engine.dll`, `RustDeskShield.dll`, `WindowInjection.dll` are not committed. Only `src/panic_engine_native.cpp` is in the repo; the shield/injection sources live outside it. A fresh clone must supply the DLLs or CMake silently skips bundling them.
 - **Unwired FFI (`src/flutter_ffi.rs`):** `session_sleep_monitor`, `session_wake_monitor`, `session_shutdown_pc` have no Dart UI callers yet.
 
 ## 6. Cua Driver Architecture & Runtime Rules

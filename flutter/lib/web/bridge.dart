@@ -753,6 +753,20 @@ class RustdeskImpl {
         ]));
   }
 
+  Future<void> sessionOsLogin(
+      {required UuidValue sessionId,
+      required String osUsername,
+      required String osPassword,
+      dynamic hint}) {
+    return Future(() => js.context.callMethod('setByName', [
+      'os_login',
+      jsonEncode({
+        'os_username': osUsername,
+        'os_password': osPassword,
+      })
+    ]));
+  }
+
   Future<void> sessionSwitchSides(
       {required UuidValue sessionId, dynamic hint}) {
     throw UnimplementedError("sessionSwitchSides");

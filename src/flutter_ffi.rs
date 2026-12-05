@@ -784,6 +784,12 @@ pub fn session_input_os_password(session_id: SessionID, value: String) {
     }
 }
 
+pub fn session_os_login(session_id: SessionID, os_username: String, os_password: String) {
+    if let Some(session) = sessions::get_session_by_session_id(&session_id) {
+        session.os_login(&os_username, &os_password);
+    }
+}
+
 // File Action
 pub fn session_read_remote_dir(session_id: SessionID, path: String, include_hidden: bool) {
     if let Some(session) = sessions::get_session_by_session_id(&session_id) {

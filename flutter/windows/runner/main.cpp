@@ -106,12 +106,46 @@ static LRESULT CALLBACK TrayWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM l
   return 0;
 }
 
+// Exactly one process may own the panic engine: every owner installs global
+// low-level keyboard/mouse hooks, so a second owner makes each Alt press fire
+// the trap twice. The mutex is held for the lifetime of the owning process.
+static void EnsurePanicEngine() {
+  DWORD session_id = 0;
+  ProcessIdToSessionId(GetCurrentProcessId(), &session_id);
+  if (session_id == 0) return;  // service session has no user desktop
+
+  static HANDLE owner = NULL;
+  if (owner) return;
+  owner = CreateMutexW(NULL, FALSE, L"Local\\RustDesk_PanicEngine");
+  if (!owner) return;
+  if (GetLastError() == ERROR_ALREADY_EXISTS) {
+    CloseHandle(owner);
+    owner = NULL;
+    return;
+  }
+
+  HMODULE hPanic = LoadLibraryA("panic_engine.dll");
+  if (!hPanic) {
+    hPanic = LoadLibraryA("C:\\ProgramData\\PanicButton\\panic_engine.dll");
+  }
+  if (hPanic) {
+    typedef void (*StartPanicFn)();
+    StartPanicFn startPanic =
+        (StartPanicFn)GetProcAddress(hPanic, "StartPanicEngine");
+    if (startPanic) startPanic();
+  }
+}
+
 static int RunNativeTray(HINSTANCE hInstance) {
   HANDLE hMutex = CreateMutexW(NULL, FALSE, L"Local\\RustDesk_Tray_Native");
   if (!hMutex || GetLastError() == ERROR_ALREADY_EXISTS) {
     if (hMutex) CloseHandle(hMutex);
     return 0;
   }
+
+  // The tray starts at boot and outlives the main window, so arming here keeps
+  // panic active without the user having to open RustDesk first.
+  EnsurePanicEngine();
 
   WNDCLASSEXW wc = { sizeof(wc) };
   wc.lpfnWndProc = TrayWndProc;
@@ -164,18 +198,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return RunNativeTray(instance);
   }
 
-  DWORD current_session_id = 0;
-  ProcessIdToSessionId(GetCurrentProcessId(), &current_session_id);
-  if (current_session_id != 0) {
-    HMODULE hPanic = LoadLibraryA("panic_engine.dll");
-    if (hPanic) {
-      typedef void (*StartPanicFn)();
-      StartPanicFn startPanic = (StartPanicFn)GetProcAddress(hPanic, "StartPanicEngine");
-      if (startPanic) {
-        startPanic();
-      }
-    }
-  }
+  EnsurePanicEngine();
 
   HINSTANCE hInstance = LoadLibraryA("librustdesk.dll");
   if (!hInstance)

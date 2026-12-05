@@ -1,7 +1,7 @@
 # Register RustDesk Credential Provider into Windows
 $ErrorActionPreference = 'Stop'
 
-$srcDll = 'C:\Users\Imran\ref_rustdesk\RustDeskShield.dll'
+$srcDll = Join-Path $PSScriptRoot 'RustDeskShield.dll'
 $destSys32 = 'C:\Windows\System32\RustDeskShield.dll'
 $destProgFiles = 'C:\Program Files\RustDesk\RustDeskShield.dll'
 

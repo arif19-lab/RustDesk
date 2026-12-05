@@ -3067,6 +3067,8 @@ Widget _lock(
                       bool checked = await callMainCheckSuperUserPermission();
                       if (checked) {
                         onUnlock();
+                      } else {
+                        showToast(translate("The user is not an administrator."));
                       }
                     } else {
                       checkUnlockPinDialog(unlockPin, onUnlock);

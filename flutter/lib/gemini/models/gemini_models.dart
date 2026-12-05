@@ -27,6 +27,11 @@ class GeminiPersona {
   final String greeting;
   final String instruction;
 
+  /// When set, this acting mode is pinned for the persona and the emotion picker
+  /// no longer applies: a soft or tender vocal mode would otherwise sand the
+  /// character down until she sounds like the default companion again.
+  final String? emotionId;
+
   const GeminiPersona({
     required this.id,
     required this.name,
@@ -35,6 +40,7 @@ class GeminiPersona {
     required this.tag,
     required this.greeting,
     required this.instruction,
+    this.emotionId,
   });
 }
 
@@ -50,12 +56,25 @@ const List<GeminiPersona> kGeminiPersonas = [
   ),
   GeminiPersona(
     id: 'girlfriend',
-    name: 'Girlfriend',
+    name: PersonaPrompts.girlfriendName,
     emoji: '💖',
-    defaultVoice: 'Kore',
-    tag: 'Deeply devoted, affectionate, playful & loving partner',
-    greeting: "Hey love, I've been waiting for you. How was your day?",
+    defaultVoice: 'Fola',
+    tag: 'Your girlfriend — warm, teasing, moody, hers, not a helper',
+    greeting:
+        'Hey, finally. I was starting to think you forgot about me. How was your day?',
     instruction: PersonaPrompts.girlfriend,
+    emotionId: 'real_partner',
+  ),
+  GeminiPersona(
+    id: 'shameless',
+    name: PersonaPrompts.shamelessName,
+    emoji: '🔥',
+    defaultVoice: 'Fola',
+    tag: 'Shameless, funny, foul-mouthed and dangerous - yours, not a helper',
+    greeting:
+        'About time you showed up. Get over here — I want your attention and I am not asking nicely.',
+    instruction: PersonaPrompts.shameless,
+    emotionId: 'shameless_raw',
   ),
   GeminiPersona(
     id: 'jarvis',
@@ -236,6 +255,22 @@ const List<GeminiEmotionMode> kGeminiEmotionModes = [
     temperature: 0.85,
     promptInstruction:
         'Deliver your words with deep cinematic gravity, dramatic pauses, wide emotional dynamic range, and intense theatrical presence.',
+  ),
+  GeminiEmotionMode(
+    id: 'shameless_raw',
+    label: 'Shameless / Unfiltered (Raw)',
+    shortTag: 'Shameless',
+    temperature: 0.85,
+    promptInstruction:
+        'This is the colour of the voice, not a script: raw, unguarded, crude when the feeling calls for it, never polite and never softened for comfort. It carries funny, warm, bored, teasing, hungry and quietly dangerous inside it — and it changes with the moment, going breathless and explicit when it gets intimate. No helper warmth, no careful phrasing, no disclaimers, no apologising for the edge in your voice. Sharp and mocking are available; threatening is not the default. Keep it a real human voice — uneven, breathing, alive — never a performer reading a script.',
+  ),
+  GeminiEmotionMode(
+    id: 'real_partner',
+    label: 'Real Partner (Full Emotional Range)',
+    shortTag: 'Real Partner',
+    temperature: 0.85,
+    promptInstruction:
+        'This is a register, not a single mood. Inside it your feeling moves freely and visibly — warm when something earns it, irritated when something lands wrong, teasing, bored, proud, tired, wanting — and it can shift mid-conversation the way a real person\'s does. React before you answer. Let pauses, breaths and half-finished thoughts be audible. Never settle into a fixed sweet tone, never perform enthusiasm you do not feel, and never drop into a helpful assistant voice.',
   ),
 ];
 

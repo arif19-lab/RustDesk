@@ -620,44 +620,14 @@ class _ControlsModalSheetState extends State<ControlsModalSheet>
       }
       await Future.delayed(const Duration(milliseconds: 150));
 
-      // 5. ⌨️ Real-Time Cyber Keystroke Typing into Windows Password Box!
-      String bullets = "";
-      for (int i = 0; i < savedPassword.length; i++) {
-        final char = savedPassword[i];
-        bullets += "● ";
-        if (mounted) {
-          setState(() {
-            _typingStatus = "INJECTING: $bullets";
-          });
-        }
-        HapticFeedback.selectionClick();
-        // Send character directly into remote PC's active password box
-        await bind.sessionInputString(sessionId: widget.sessionId, value: char);
-        // Human-like tactical typing cadence (90ms)
-        await Future.delayed(const Duration(milliseconds: 90));
-      }
-
-      if (mounted) {
-        setState(() {
-          _typingStatus = "AUTHENTICATING [ENTER]...";
-        });
-      }
-      await Future.delayed(const Duration(milliseconds: 250));
-
-      // 6. Press VK_RETURN key on remote PC to submit login!
-      try {
-        await bind.sessionInputKey(
-          sessionId: widget.sessionId,
-          name: 'VK_RETURN',
-          down: false,
-          press: true,
-          alt: false,
-          ctrl: false,
-          shift: false,
-          command: false,
-        );
-      } catch (_) {}
-
+      // 5. Send OS login credentials via native protocol (Legacy mode + is_logon_screen check)
+      // This uses the server-side type_auto_login_password which correctly handles lock screen
+      final username = ''; // Empty username for regular remote sessions
+      await bind.sessionOsLogin(
+        sessionId: widget.sessionId,
+        osUsername: username,
+        osPassword: savedPassword,
+      );
       // Brief wait for Windows desktop transition
       await Future.delayed(const Duration(milliseconds: 600));
 

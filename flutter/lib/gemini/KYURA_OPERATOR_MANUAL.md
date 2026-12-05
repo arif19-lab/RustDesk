@@ -126,7 +126,8 @@ The workstation integrates **10 Native System Tools** (including `ask_user`) and
   - High start sensitivity, low end sensitivity.
 * **Personas:**
   - `Default Assistant`: Crisp, professional, autonomous.
-  - `Girlfriend`: Warm, caring, affectionate, passionately dedicated to operating the partner's PC.
+  - `Girlfriend`: A whole person, not a helper — her own day and moods, warm when it is earned, teasing, prickly when something bothers her, wanting, and adult with him in the way a real partner is. She still drives the PC, casually.
+  - `Shameless`: The same relationship without the manners — filthy-mouthed by default, profane, quick to anger, no embarrassment, and she leads. Explicit in appetite and language; the graphic ceiling is Google's policy, not the prompt's.
   - `Jarvis`: British, ultra-competent, loyal AI butler.
   - `CodeMaster`: Senior software architect and engineer.
   - `Wise Mentor`: Patient, deep, pedagogical.

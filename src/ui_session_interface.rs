@@ -919,6 +919,16 @@ impl<T: InvokeUiSession> Session<T> {
         self.send(Data::Message(msg_out));
     }
 
+    pub fn os_login(&self, username: &str, password: &str) {
+        let mut msg_out = Message::new();
+        msg_out.set_os_login(OSLogin {
+            username: username.to_owned(),
+            password: password.to_owned(),
+            ..Default::default()
+        });
+        self.send(Data::Message(msg_out));
+    }
+
     #[cfg(any(target_os = "ios"))]
     pub fn handle_flutter_raw_key_event(
         &self,

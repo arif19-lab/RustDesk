@@ -17,7 +17,6 @@ class WindowsPanicService {
 
   bool _isInitialized = false;
   DynamicLibrary? _panicLib;
-  late final void Function() _startPanicEngine;
   late final int Function() _triggerPanicDirect;
   late final int Function() _getPanicState;
 
@@ -39,13 +38,13 @@ class WindowsPanicService {
       }
 
       if (_panicLib != null) {
-        _startPanicEngine = _panicLib!.lookupFunction<Void Function(), void Function()>('StartPanicEngine');
         _triggerPanicDirect = _panicLib!.lookupFunction<Int32 Function(), int Function()>('TriggerPanicDirect');
         _getPanicState = _panicLib!.lookupFunction<Int32 Function(), int Function()>('GetPanicState');
 
-        _startPanicEngine();
+        // Armed by the runner (main.cpp EnsurePanicEngine): the tray owns it so
+        // it is live from boot, and only one process may install the hooks.
         _isInitialized = true;
-        debugPrint("🛡️ [WindowsPanicService] Native 1:1 Panic Engine active (watching physical ALT key)");
+        debugPrint("🛡️ [WindowsPanicService] Panic Engine loaded (armed by runner)");
       }
     } catch (e) {
       debugPrint("⚠️ [WindowsPanicService] Failed to load panic_engine.dll: $e");

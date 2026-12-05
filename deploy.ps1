@@ -20,7 +20,61 @@ Start-Sleep -Seconds 2
 $SourceDir  = "$PSScriptRoot\flutter\build\windows\x64\runner\Debug"
 $InstallDir = "C:\Program Files\RustDesk"
 
-Write-Host "3. Deploying fresh binaries to $InstallDir..." -ForegroundColor Cyan
+# Config holds enc_id (device ID), permanent password + salt, key_pair and peers.
+# Deploy never rewrites it, so this is only a timestamped safety snapshot/rollback point.
+$ConfigDir   = Join-Path $env:APPDATA "RustDesk\config"
+$BackupRoot  = Join-Path $PSScriptRoot "backups\config"
+$KeepBackups = 5
+
+Write-Host "3. Backing up RustDesk config (ID, password, peers)..." -ForegroundColor Cyan
+if (Test-Path -LiteralPath $ConfigDir) {
+    try {
+        $configFiles = @(Get-ChildItem -LiteralPath $ConfigDir -Recurse -File -ErrorAction Stop)
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $joined = ($configFiles | Sort-Object FullName | ForEach-Object {
+            "$($_.FullName)|$((Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash)"
+        }) -join "`n"
+        $fingerprint = [BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($joined))).Replace("-", "")
+        $sha.Dispose()
+
+        $lastBackup = Get-ChildItem -LiteralPath $BackupRoot -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending | Select-Object -First 1
+        $lastFingerprint = ""
+        if ($lastBackup) {
+            $fpFile = Join-Path $lastBackup.FullName "fingerprint.txt"
+            if (Test-Path -LiteralPath $fpFile) {
+                $lastFingerprint = (Get-Content -LiteralPath $fpFile -Raw).Trim()
+            }
+        }
+
+        if ($lastBackup -and $fingerprint -eq $lastFingerprint) {
+            Write-Host "   Config unchanged since $($lastBackup.Name) - backup skipped" -ForegroundColor DarkGray
+        } else {
+            $stamp  = Get-Date -Format "yyyyMMdd-HHmmss"
+            $target = Join-Path $BackupRoot $stamp
+            foreach ($f in $configFiles) {
+                $rel  = $f.FullName.Substring($ConfigDir.Length).TrimStart('\')
+                $dest = Join-Path $target $rel
+                $destDir = Split-Path -Path $dest -Parent
+                if (!(Test-Path -LiteralPath $destDir)) {
+                    New-Item -ItemType Directory -Path $destDir -Force | Out-Null
+                }
+                Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
+            }
+            Set-Content -LiteralPath (Join-Path $target "fingerprint.txt") -Value $fingerprint -NoNewline
+            Get-ChildItem -LiteralPath $BackupRoot -Directory |
+                Sort-Object Name -Descending | Select-Object -Skip $KeepBackups |
+                Remove-Item -Recurse -Force
+            Write-Host "   Saved $($configFiles.Count) file(s) -> backups\config\$stamp (keep last $KeepBackups)" -ForegroundColor DarkGray
+        }
+    } catch {
+        Write-Host "   WARNING: config backup skipped ($($_.Exception.Message))" -ForegroundColor Yellow
+    }
+} else {
+    Write-Host "   No config at $ConfigDir - nothing to back up" -ForegroundColor DarkGray
+}
+
+Write-Host "4. Deploying fresh binaries to $InstallDir..." -ForegroundColor Cyan
 if (!(Test-Path $InstallDir)) {
     New-Item -ItemType Directory -Path $InstallDir -Force | Out-Null
 }
@@ -62,14 +116,30 @@ if (Test-Path "$PSScriptRoot\panic_engine.dll") {
     Copy-Item "$PSScriptRoot\panic_engine.dll" "$InstallDir\panic_engine.dll" -Force
 }
 
-if (Test-Path "$SourceDir\RustDeskShield.dll") {
-    Copy-Item "$SourceDir\RustDeskShield.dll" "$env:SystemRoot\System32\RustDeskShield.dll" -Force -ErrorAction SilentlyContinue
+$shieldDll = @("$SourceDir\RustDeskShield.dll", "$PSScriptRoot\RustDeskShield.dll") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if ($shieldDll) {
+    Copy-Item $shieldDll "$env:SystemRoot\System32\RustDeskShield.dll" -Force
+    Copy-Item $shieldDll "$InstallDir\RustDeskShield.dll" -Force
 }
 
-Write-Host "4. Starting RustDesk Service..." -ForegroundColor Cyan
+# install_me registers the credential provider itself; deploy bypasses the
+# installer, so do the same here or the lock screen keeps loading a stale DLL.
+if (Test-Path "$env:SystemRoot\System32\RustDeskShield.dll") {
+    $cpClsid = '{A735A943-BB41-45A5-A444-2CD08FAFC000}'
+    $cpDll = "$env:SystemRoot\System32\RustDeskShield.dll"
+    reg add "HKLM\SOFTWARE\Classes\CLSID\$cpClsid" /ve /d "RustDesk Credential Provider" /f | Out-Null
+    reg add "HKLM\SOFTWARE\Classes\CLSID\$cpClsid\InprocServer32" /ve /d "$cpDll" /f | Out-Null
+    reg add "HKLM\SOFTWARE\Classes\CLSID\$cpClsid\InprocServer32" /v "ThreadingModel" /d "Apartment" /f | Out-Null
+    reg add "HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\Authentication\Credential Providers\$cpClsid" /ve /d "RustDesk Credential Provider" /f | Out-Null
+    reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\Personalization" /v "NoLockScreen" /t REG_DWORD /d 1 /f | Out-Null
+    Write-Host "   Credential provider registered (lock-screen unlock enabled)" -ForegroundColor DarkGray
+}
+
+Write-Host "5. Starting RustDesk Service..." -ForegroundColor Cyan
 Start-Service -Name "RustDesk"
 
-Write-Host "5. Launching updated System Tray..." -ForegroundColor Cyan
+Write-Host "6. Launching updated System Tray..." -ForegroundColor Cyan
 Start-Process "$InstallDir\RustDesk.exe" -ArgumentList "--tray"
 
 Write-Host "`n[SUCCESS] RustDesk Service, Tray, and Panic Engine are now fully live and synchronized!" -ForegroundColor Green
