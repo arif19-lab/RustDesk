@@ -14,6 +14,30 @@
 >
 > **Before you clone:** a fresh clone does **not** build as-is — bridge codegen (`flutter/lib/generated_bridge.dart`, `src/bridge_generated.rs(.io.rs)`), the Android Gradle wrapper and `flutter/web/js/src` are not tracked, and `backups/` plus built binaries (`.dll`, `.exe`, `.msi`, `.apk`) are excluded on purpose (the config snapshots hold the salted password hash and key pair). No releases or installers are published in this repository. Licensed AGPL-3.0 as inherited from upstream — see [`LICENCE`](LICENCE).
 
+## Build this fork (Windows, and Android)
+
+This fork targets **Windows (host) and Android (client)** with the **Flutter** UI. The Rust core must be built before Flutter, otherwise Flutter ships a stale `librustdesk.dll`.
+
+```bash
+# once
+git clone https://github.com/arif19-lab/RustDesk.git
+cd RustDesk
+git clone https://github.com/microsoft/vcpkg.git vcpkg && ./vcpkg/bootstrap-vcpkg.bat
+./vcpkg/vcpkg install libyuv libvpx aom opus --triplet x64-windows-static --classic
+export VCPKG_ROOT="$PWD/vcpkg"
+export LIBCLANG_PATH="C:/Program Files/LLVM/bin"
+
+# every build: Rust first, then Flutter
+cargo build --locked --release --lib --features flutter
+cd flutter && flutter build windows --release && cd ..
+
+# deploy to C:\Program Files\RustDesk: stops the service, backs up
+# %APPDATA%\RustDesk\config, copies the DLLs, restarts service + tray
+Deploy.bat
+```
+
+Android: `cd flutter && bash ndk_arm64.sh` then `flutter build apk --release`. Prerequisites, debug vs release, service restart and troubleshooting: [`BUILD_AND_RELEASE.md`](BUILD_AND_RELEASE.md).
+
 ---
 
 <p align="center">
@@ -53,6 +77,9 @@ RustDesk welcomes contribution from everyone. See [CONTRIBUTING.md](docs/CONTRIB
 [<img src="https://flathub.org/api/badge?svg&locale=en"
     alt="Get it on Flathub"
     height="80">](https://flathub.org/apps/com.rustdesk.RustDesk)
+
+> [!WARNING]
+> **The instructions from here down to [File Structure](#file-structure) are upstream's and do not build this fork.** They describe the deprecated **Sciter** UI (`cargo run`), Linux packages and the Docker image, and their `git clone` commands fetch **rustdesk/rustdesk** — following them installs the *official* client, not this fork. Use [Build this fork](#build-this-fork-windows-and-android) above and [`BUILD_AND_RELEASE.md`](BUILD_AND_RELEASE.md).
 
 ## Dependencies
 
